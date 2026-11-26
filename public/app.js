@@ -28,9 +28,10 @@ let CURRENT_VOTERS_PAGE = {
 let SELECTED_VOTER_IDS = new Set();
 
 async function api(url, options = {}) {
+  const cleanUrl = url.startsWith('/') ? url.slice(1) : url;
   const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
   if (AUTH_TOKEN) headers['Authorization'] = `Bearer ${AUTH_TOKEN}`;
-  const res = await fetch(url, { ...options, headers });
+  const res = await fetch(cleanUrl, { ...options, headers });
   if (res.status === 401) {
     showLoginScreen();
     throw new Error('Unauthorized');
@@ -79,7 +80,7 @@ async function handleLogin(e) {
   const username = document.getElementById('loginUsername').value.trim();
   const password = document.getElementById('loginPassword').value;
   try {
-    const res = await fetch('/api/auth/login', {
+    const res = await fetch('api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username, password })
