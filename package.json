@@ -1,0 +1,14 @@
+{
+  "name": "constituency-manager-fatehabad",
+  "version": "1.0.0",
+  "description": "Full-stack Constituency Manager System for Fatehabad (Booths, Voters, Green Marking, Campaign, Workers, ID Cards, Maps & Role-Based Auth)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "seed": "node src/seed.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "cors": "^2.8.5"
+  }
+}

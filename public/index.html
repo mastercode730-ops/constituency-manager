@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Constituency Manager — Fatehabad</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+
+<!-- Login Screen -->
+<div id="loginScreen" class="hidden">
+  <div class="login-card">
+    <div class="brand-head">
+      <span class="dot"></span>
+      <h1>Constituency Manager</h1>
+    </div>
+    <div class="sub">Sign in to access Fatehabad Constituency Election Portal</div>
+    <form id="loginForm" onsubmit="handleLogin(event)">
+      <div class="field">
+        <label>Username</label>
+        <input type="text" id="loginUsername" required placeholder="Enter username" autocomplete="username">
+      </div>
+      <div class="field">
+        <label>Password</label>
+        <input type="password" id="loginPassword" required placeholder="Enter password" autocomplete="current-password">
+      </div>
+      <button type="submit" class="btn gold" style="width:100%; justify-content:center; margin-top:6px;">Sign In →</button>
+    </form>
+    <div class="demo-creds">
+      <div><b>Quick Demo Logins (Click to fill):</b></div>
+      <div class="demo-pills">
+        <span class="demo-pill" onclick="fillDemoLogin('admin','admin123')">Admin (admin)</span>
+        <span class="demo-pill" onclick="fillDemoLogin('ramesh','zone123')">Zone Parbhari (ramesh)</span>
+        <span class="demo-pill" onclick="fillDemoLogin('booth1','booth123')">Booth Worker (booth1)</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="app">
+  <aside id="sidebar">
+    <div class="brand">
+      <div class="mark"><span class="dot"></span><h1>Constituency<br>Manager</h1></div>
+      <div class="sub" id="sidebarConstituency">FATEHABAD</div>
+    </div>
+    <nav class="tabs" id="navTabs">
+      <div class="grp">Overview</div>
+      <button data-tab="dashboard" class="active"><span class="icon">◆</span> Dashboard</button>
+      <div class="grp">Structure</div>
+      <button data-tab="setup"><span class="icon">▤</span> State / District / Seat</button>
+      <button data-tab="villages"><span class="icon">⌂</span> Villages &amp; Zones</button>
+      <button data-tab="booths"><span class="icon">▦</span> Booths</button>
+      <div class="grp">Voters</div>
+      <button data-tab="voters"><span class="icon">☰</span> Voter List &amp; Marking</button>
+      <button data-tab="comparison"><span class="icon">⇄</span> Comparison Sheet</button>
+      <button data-tab="greensheet"><span class="icon">✓</span> Green Mark Sheet</button>
+      <div class="grp">Campaign</div>
+      <button data-tab="targets"><span class="icon">◎</span> Target &amp; Campaign</button>
+      <button data-tab="workers"><span class="icon">☺</span> Karyakarta / Workers</button>
+      <button data-tab="idcards"><span class="icon">▭</span> ID Cards</button>
+      <div class="grp">Reference &amp; Access</div>
+      <button data-tab="maps"><span class="icon">⚑</span> Maps</button>
+      <button data-tab="users" id="navUsersBtn"><span class="icon">⚙</span> Users &amp; Roles</button>
+    </nav>
+    <div class="user-box">
+      <div class="u-name" id="sidebarUserName">Not signed in</div>
+      <div class="u-role" id="sidebarUserRole">—</div>
+    </div>
+    <div class="foot">
+      <span>SQLite Backend Active</span>
+      <button class="btn sm outline" style="color:#fff; border-color:rgba(255,255,255,.3); padding:3px 8px;" onclick="handleLogout()">Logout</button>
+    </div>
+  </aside>
+
+  <div id="main">
+    <div id="topbar">
+      <div class="crumb">
+        <input type="text" id="crumbState" placeholder="State">
+        <span class="sep">/</span>
+        <input type="text" id="crumbDistrict" placeholder="District">
+        <span class="sep">/</span>
+        <input type="text" id="crumbConst" placeholder="Constituency">
+      </div>
+      <div class="stats">
+        <div class="stat"><div class="n" id="topBooths">0</div><div class="l">Booths</div></div>
+        <div class="stat"><div class="n" id="topVoters">0</div><div class="l">Voters</div></div>
+        <div class="stat"><div class="n" id="topGreen">0</div><div class="l">Green Marked</div></div>
+        <div class="stat"><div class="n" id="topWorkers">0</div><div class="l">Workers</div></div>
+      </div>
+    </div>
+    <div id="content">
+      <!-- panels injected by app.js -->
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+<div class="modal-bg" id="modalBg"><div class="modal" id="modalBody"></div></div>
+
+<script src="/app.js"></script>
+</body>
+</html>

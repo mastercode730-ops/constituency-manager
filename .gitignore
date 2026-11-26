@@ -1,0 +1,7 @@
+node_modules/
+data/constituency.db
+data/constituency.db-shm
+data/constituency.db-wal
+.env
+.DS_Store
+*.log
