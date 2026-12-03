@@ -1,29 +1,37 @@
-# Constituency Manager — Fatehabad
+# INLD One Portal — Party Worker & Constituency Management (v2.0)
 
-Full-stack Election & Constituency Management System built with **Node.js, Express, and SQLite** (`node:sqlite`), featuring a modular single-page frontend and role-based access control.
+Full-stack **Indian National Lok Dal (INLD)** organisational & micro-voter constituency management portal built according to the complete BRD (13 Epics, 38 Use Case Flows), backed by **Node.js + Express + PostgreSQL 16**.
 
-## Quick Start
+## Live Deployment
+- **Production URL:** https://marketai.solutions/constituency/
+- **Database:** Isolated PostgreSQL 16 database (`inld_one_portal`) on Hostinger VPS
+- **Loaded Real Dataset:**
+  - **22 Haryana Districts & 90 Vidhan Sabha Constituencies** (AC 1–90)
+  - **244 Fatehabad Polling Booths**, **62 Villages**, **11 Zones**
+  - **165+ Fatehabad Karyakartas / Office Bearers**
+  - **2,56,302 Real Fatehabad Voters** with **18,647 Green-Marked Supporters**
 
-```bash
+## Role Accounts (Invite-Only — No Demo Credentials Shown on Login Screen)
+
+| Role | Username | Password | Data Scope |
+| :--- | :--- | :--- | :--- |
+| **Admin (State HQ)** | `inld_admin` | `Inld@2026` | Whole Haryana (All modules, RBAC, Audit Log, Master Settings, Imports) |
+| **District Admin** | `fatehabad_district` | `District@2026` | Fatehabad District only |
+| **Constituency Admin** | `fatehabad_const` | `Const@2026` | Fatehabad Vidhan Sabha only |
+| **Zone Admin** | `shehri_zone` | `Zone@2026` | Fatehabad Shehri Zone only |
+| **Booth Admin** | `fatehabad_b006` | `Booth@2026` | Booth 6 (Swami Nagar) only — Green Marking & Task Completion |
+| **Cell Admin** | `women_cell` | `Cell@2026` | Women Cell members |
+
+## Running Locally
+
+```powershell
 npm install
 npm start
 ```
 
-Open **http://localhost:3000** in your browser.
+Open **http://localhost:3000**.
 
-## Default Login Credentials
-
-| Role | Username | Password | Scope |
-|------|----------|----------|-------|
-| **Chief Election Admin** | `admin` | `admin123` | Full constituency & user management |
-| **Zone Parbhari** | `ramesh` | `zone123` | Assigned to `FATEHABAD SHEHRI` zone |
-| **Booth Karyakarta** | `booth1` | `booth123` | Assigned to Booth `1 — KHANPUR` |
-
-## Project Structure
-
-- [server.js](file:///E:/consituency-manager-project/server.js) — Express REST API server, authentication, bulk Excel/CSV import handlers, and static frontend server.
-- [src/db.js](file:///E:/consituency-manager-project/src/db.js) — SQLite database schema (`data/constituency.db`) and automatic seeding.
-- [src/extract-seed.js](file:///E:/consituency-manager-project/src/extract-seed.js) — Extracts initial Fatehabad seed records (244 booths, 62 villages, 11 zones, 221 workers, 300 voters) from the prototype HTML into `data/seed/`.
-- [public/index.html](file:///E:/consituency-manager-project/public/index.html) — Main application shell and login screen.
-- [public/styles.css](file:///E:/consituency-manager-project/public/styles.css) — Custom responsive stylesheet and print styles.
-- [public/app.js](file:///E:/consituency-manager-project/public/app.js) — Frontend SPA logic connected to the REST API.
+To run the idempotent first-Admin setup script on a fresh database:
+```powershell
+npm run setup:admin
+```

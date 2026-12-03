@@ -3,6 +3,7 @@ module.exports = {
     {
       name: 'constituency-manager',
       script: 'server.js',
+      exec_mode: 'fork',
       instances: 1,
       autorestart: true,
       watch: false,
@@ -14,4 +15,3 @@ module.exports = {
     }
   ]
 };
-

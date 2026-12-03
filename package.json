@@ -1,14 +1,21 @@
 {
-  "name": "constituency-manager-fatehabad",
-  "version": "1.0.0",
-  "description": "Full-stack Constituency Manager System for Fatehabad (Booths, Voters, Green Marking, Campaign, Workers, ID Cards, Maps & Role-Based Auth)",
+  "name": "inld-one-portal",
+  "version": "2.0.0",
+  "description": "INLD One Portal — Party Worker, Office Bearer & Constituency Micro-Voter Management System",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
+    "setup:admin": "node src/setup-admin.js",
     "seed": "node src/seed.js"
   },
   "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
     "express": "^4.21.2",
-    "cors": "^2.8.5"
+    "multer": "^1.4.5-lts.1",
+    "pdf-parse": "^1.1.1",
+    "pg": "^8.13.1",
+    "qrcode": "^1.5.4",
+    "xlsx": "^0.18.5"
   }
 }

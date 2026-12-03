@@ -1,307 +1,403 @@
-const { DatabaseSync } = require('node:sqlite');
-const path = require('path');
-const fs = require('fs');
+require('dotenv').config();
+const { Pool } = require('pg');
 const crypto = require('crypto');
-const { extractSeedFromHtml } = require('./extract-seed');
 
-const dataDir = path.join(__dirname, '..', 'data');
-fs.mkdirSync(dataDir, { recursive: true });
-
-const dbPath = path.join(dataDir, 'constituency.db');
-const db = new DatabaseSync(dbPath);
-
-// Enable WAL mode for high concurrency and performance
-db.exec('PRAGMA journal_mode = WAL;');
-db.exec('PRAGMA foreign_keys = ON;');
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL || 'postgresql://inld_user:InldPortal2026Secure@127.0.0.1:5432/inld_one_portal',
+  max: 25,
+  idleTimeoutMillis: 30000,
+  connectionTimeoutMillis: 10000
+});
 
 function uid(prefix = 'id') {
-  return prefix + '_' + Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
+  return prefix + '_' + crypto.randomBytes(5).toString('hex') + Date.now().toString(36).slice(-4);
 }
 
 function hashPassword(password) {
-  return crypto.createHash('sha256').update(password + '_cm_salt_2026').digest('hex');
+  const salt = 'inld_one_portal_scrypt_2026';
+  return crypto.scryptSync(String(password), salt, 32).toString('hex');
 }
 
-function initDatabase() {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS meta (
-      key TEXT PRIMARY KEY,
-      value TEXT
+function verifyPassword(password, storedHash) {
+  const computed = hashPassword(password);
+  try {
+    return crypto.timingSafeEqual(Buffer.from(computed, 'hex'), Buffer.from(storedHash, 'hex'));
+  } catch {
+    return false;
+  }
+}
+
+function validatePasswordPolicy(password, oldPassword = null) {
+  if (!password || password.length < 8) {
+    return 'Password must be at least 8 characters long';
+  }
+  if (!/[0-9]/.test(password) || !/[A-Za-z]/.test(password)) {
+    return 'Password must contain both letters and at least one number';
+  }
+  if (oldPassword && password === oldPassword) {
+    return 'New password cannot be the same as the temporary/old password';
+  }
+  return null;
+}
+
+function generateTempPassword() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz';
+  const nums = '23456789';
+  let p = 'Inld';
+  for (let i = 0; i < 3; i++) p += chars[crypto.randomInt(chars.length)];
+  for (let i = 0; i < 3; i++) p += nums[crypto.randomInt(nums.length)];
+  return p;
+}
+
+function generateOtp() {
+  return String(crypto.randomInt(100000, 999999));
+}
+
+async function query(text, params) {
+  return pool.query(text, params);
+}
+
+async function logAudit({
+  user = null,
+  action,
+  module: mod,
+  recordId = null,
+  summary = '',
+  oldValue = null,
+  newValue = null,
+  req = null
+}) {
+  try {
+    const ip = req ? (req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '').toString().split(',')[0].trim() : 'system';
+    const ua = req ? (req.headers['user-agent'] || '').toString().slice(0, 250) : 'system';
+    await pool.query(
+      `INSERT INTO audit_logs (user_id, user_name, user_role, action, module, record_id, summary, old_value, new_value, ip_address, user_agent)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [
+        user?.id || null,
+        user?.name || 'System',
+        user?.role_key || 'system',
+        action,
+        mod,
+        recordId ? String(recordId) : null,
+        summary,
+        oldValue ? JSON.stringify(oldValue) : null,
+        newValue ? JSON.stringify(newValue) : null,
+        ip,
+        ua
+      ]
     );
+  } catch (err) {
+    console.error('Audit log insert failed:', err.message);
+  }
+}
+
+async function initSchema() {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key TEXT PRIMARY KEY,
+      value JSONB NOT NULL,
+      updated_at TIMESTAMPTZ DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS states (
+      id SERIAL PRIMARY KEY,
+      name TEXT UNIQUE NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS districts (
+      id SERIAL PRIMARY KEY,
+      state_id INTEGER NOT NULL REFERENCES states(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      UNIQUE(state_id, name)
+    );
+
+    CREATE TABLE IF NOT EXISTS constituencies (
+      id SERIAL PRIMARY KEY,
+      district_id INTEGER NOT NULL REFERENCES districts(id) ON DELETE CASCADE,
+      ac_no INTEGER,
+      name TEXT NOT NULL,
+      UNIQUE(district_id, name)
+    );
+
+    CREATE TABLE IF NOT EXISTS zones (
+      id SERIAL PRIMARY KEY,
+      constituency_id INTEGER NOT NULL REFERENCES constituencies(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      prabhari_name TEXT DEFAULT '',
+      prabhari_mobile TEXT DEFAULT '',
+      UNIQUE(constituency_id, name)
+    );
+
+    CREATE TABLE IF NOT EXISTS villages (
+      id SERIAL PRIMARY KEY,
+      constituency_id INTEGER NOT NULL REFERENCES constituencies(id) ON DELETE CASCADE,
+      zone_id INTEGER REFERENCES zones(id) ON DELETE SET NULL,
+      name TEXT NOT NULL,
+      UNIQUE(constituency_id, name)
+    );
+
+    CREATE TABLE IF NOT EXISTS booths (
+      id SERIAL PRIMARY KEY,
+      constituency_id INTEGER NOT NULL REFERENCES constituencies(id) ON DELETE CASCADE,
+      village_id INTEGER REFERENCES villages(id) ON DELETE SET NULL,
+      zone_id INTEGER REFERENCES zones(id) ON DELETE SET NULL,
+      booth_no INTEGER NOT NULL,
+      booth_name TEXT DEFAULT '',
+      total_voters INTEGER DEFAULT 0,
+      green_count INTEGER DEFAULT 0,
+      hh_target INTEGER DEFAULT 72,
+      booth_incharge TEXT DEFAULT '',
+      mobile TEXT DEFAULT '',
+      UNIQUE(constituency_id, booth_no)
+    );
+    CREATE INDEX IF NOT EXISTS idx_booths_const ON booths(constituency_id);
+    CREATE INDEX IF NOT EXISTS idx_booths_zone ON booths(zone_id);
+    CREATE INDEX IF NOT EXISTS idx_booths_village ON booths(village_id);
+
+    CREATE TABLE IF NOT EXISTS master_posts (
+      id SERIAL PRIMARY KEY,
+      level TEXT NOT NULL,
+      name TEXT NOT NULL,
+      rank INTEGER NOT NULL DEFAULT 100,
+      is_hidden BOOLEAN DEFAULT FALSE,
+      UNIQUE(level, name)
+    );
+
+    CREATE TABLE IF NOT EXISTS master_cells (
+      id SERIAL PRIMARY KEY,
+      name TEXT UNIQUE NOT NULL,
+      is_hidden BOOLEAN DEFAULT FALSE
+    );
+
+    CREATE TABLE IF NOT EXISTS master_categories (
+      id SERIAL PRIMARY KEY,
+      name TEXT UNIQUE NOT NULL,
+      is_hidden BOOLEAN DEFAULT FALSE
+    );
+
+    CREATE TABLE IF NOT EXISTS master_castes (
+      id SERIAL PRIMARY KEY,
+      category_id INTEGER NOT NULL REFERENCES master_categories(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      is_hidden BOOLEAN DEFAULT FALSE,
+      UNIQUE(category_id, name)
+    );
+
+    CREATE TABLE IF NOT EXISTS roles (
+      key TEXT PRIMARY KEY,
+      label TEXT NOT NULL,
+      scope TEXT NOT NULL DEFAULT 'booth',
+      permissions JSONB NOT NULL DEFAULT '{}'::jsonb,
+      is_system BOOLEAN DEFAULT TRUE
+    );
+
+    CREATE TABLE IF NOT EXISTS import_batches (
+      id TEXT PRIMARY KEY,
+      import_type TEXT NOT NULL,
+      file_name TEXT NOT NULL,
+      uploaded_by_id TEXT,
+      uploaded_by_name TEXT,
+      total_rows INTEGER DEFAULT 0,
+      saved_rows INTEGER DEFAULT 0,
+      failed_rows INTEGER DEFAULT 0,
+      status TEXT DEFAULT 'completed',
+      progress_pct INTEGER DEFAULT 100,
+      summary JSONB DEFAULT '{}'::jsonb,
+      created_at TIMESTAMPTZ DEFAULT NOW(),
+      undone_at TIMESTAMPTZ
+    );
+
+    CREATE TABLE IF NOT EXISTS people (
+      id TEXT PRIMARY KEY,
+      member_code TEXT UNIQUE,
+      person_type TEXT NOT NULL DEFAULT 'worker',
+      state_id INTEGER REFERENCES states(id),
+      district_id INTEGER REFERENCES districts(id),
+      constituency_id INTEGER REFERENCES constituencies(id),
+      zone_id INTEGER REFERENCES zones(id) ON DELETE SET NULL,
+      village_id INTEGER REFERENCES villages(id) ON DELETE SET NULL,
+      booth_id INTEGER REFERENCES booths(id) ON DELETE SET NULL,
+      name TEXT NOT NULL,
+      father_name TEXT DEFAULT '',
+      dob DATE,
+      mobile TEXT,
+      whatsapp TEXT DEFAULT '',
+      gender TEXT DEFAULT 'Male',
+      post_level TEXT DEFAULT '',
+      post_id INTEGER REFERENCES master_posts(id) ON DELETE SET NULL,
+      post_name TEXT DEFAULT '',
+      post_rank INTEGER DEFAULT 999,
+      cell_id INTEGER REFERENCES master_cells(id) ON DELETE SET NULL,
+      cell_name TEXT DEFAULT '',
+      category_id INTEGER REFERENCES master_categories(id) ON DELETE SET NULL,
+      category_name TEXT DEFAULT '',
+      caste_id INTEGER REFERENCES master_castes(id) ON DELETE SET NULL,
+      caste_name TEXT DEFAULT '',
+      email TEXT DEFAULT '',
+      address TEXT DEFAULT '',
+      city TEXT DEFAULT '',
+      pincode TEXT DEFAULT '',
+      photo TEXT,
+      remarks TEXT DEFAULT '',
+      consent_given BOOLEAN DEFAULT FALSE,
+      consent_date TIMESTAMPTZ,
+      consent_status TEXT DEFAULT 'pending',
+      is_deleted BOOLEAN DEFAULT FALSE,
+      delete_reason TEXT DEFAULT '',
+      deleted_by TEXT,
+      deleted_at TIMESTAMPTZ,
+      booth_history JSONB DEFAULT '[]'::jsonb,
+      import_batch_id TEXT REFERENCES import_batches(id) ON DELETE SET NULL,
+      edited_since_import BOOLEAN DEFAULT FALSE,
+      created_by_id TEXT,
+      created_by_name TEXT,
+      created_at TIMESTAMPTZ DEFAULT NOW(),
+      updated_at TIMESTAMPTZ DEFAULT NOW()
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_people_mobile_active ON people(mobile) WHERE mobile IS NOT NULL AND mobile <> '' AND is_deleted = FALSE;
+    CREATE INDEX IF NOT EXISTS idx_people_area ON people(district_id, constituency_id, zone_id, village_id, booth_id);
+    CREATE INDEX IF NOT EXISTS idx_people_filters ON people(person_type, gender, category_name, cell_id, is_deleted);
+    CREATE INDEX IF NOT EXISTS idx_people_post ON people(post_id, post_rank);
+    CREATE INDEX IF NOT EXISTS idx_people_batch ON people(import_batch_id);
 
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
       username TEXT UNIQUE NOT NULL,
-      passwordHash TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
       name TEXT NOT NULL,
-      role TEXT NOT NULL DEFAULT 'admin', -- 'admin', 'zone_parbhari', 'booth_worker'
-      assignedZone TEXT DEFAULT '',
-      assignedBooth INTEGER DEFAULT NULL,
       mobile TEXT DEFAULT '',
-      createdAt TEXT DEFAULT CURRENT_TIMESTAMP
+      role_key TEXT NOT NULL REFERENCES roles(key),
+      person_id TEXT REFERENCES people(id) ON DELETE SET NULL,
+      state_id INTEGER REFERENCES states(id),
+      district_id INTEGER REFERENCES districts(id),
+      constituency_id INTEGER REFERENCES constituencies(id),
+      zone_id INTEGER REFERENCES zones(id) ON DELETE SET NULL,
+      booth_id INTEGER REFERENCES booths(id) ON DELETE SET NULL,
+      cell_id INTEGER REFERENCES master_cells(id) ON DELETE SET NULL,
+      photo TEXT,
+      status TEXT DEFAULT 'active',
+      must_change_password BOOLEAN DEFAULT TRUE,
+      mobile_verified BOOLEAN DEFAULT FALSE,
+      failed_attempts INTEGER DEFAULT 0,
+      locked_until TIMESTAMPTZ,
+      last_login_at TIMESTAMPTZ,
+      created_by TEXT,
+      created_at TIMESTAMPTZ DEFAULT NOW()
     );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_users_mobile_active ON users(mobile) WHERE mobile IS NOT NULL AND mobile <> '' AND status <> 'deleted';
 
     CREATE TABLE IF NOT EXISTS sessions (
       token TEXT PRIMARY KEY,
-      userId TEXT NOT NULL,
-      createdAt INTEGER NOT NULL,
-      FOREIGN KEY (userId) REFERENCES users(id) ON DELETE CASCADE
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      ip_address TEXT DEFAULT '',
+      user_agent TEXT DEFAULT '',
+      last_activity_at TIMESTAMPTZ DEFAULT NOW(),
+      created_at TIMESTAMPTZ DEFAULT NOW()
     );
+    CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 
-    CREATE TABLE IF NOT EXISTS zones (
-      id TEXT PRIMARY KEY,
-      name TEXT UNIQUE NOT NULL,
-      parbhari TEXT DEFAULT '',
-      mobile TEXT DEFAULT ''
-    );
-
-    CREATE TABLE IF NOT EXISTS villages (
-      id TEXT PRIMARY KEY,
-      name TEXT UNIQUE NOT NULL,
-      zone TEXT DEFAULT ''
-    );
-
-    CREATE TABLE IF NOT EXISTS booths (
-      id TEXT PRIMARY KEY,
-      boothNo INTEGER UNIQUE NOT NULL,
-      village TEXT NOT NULL,
-      zone TEXT DEFAULT '',
-      totalVoters INTEGER DEFAULT 0,
-      poll70 REAL DEFAULT 0,
-      target38 REAL DEFAULT 0,
-      hhTarget INTEGER DEFAULT 72,
-      green INTEGER DEFAULT 0,
-      zoneIncharge TEXT DEFAULT '',
-      boothIncharge TEXT DEFAULT '',
-      mobile TEXT DEFAULT '',
-      mapImage TEXT DEFAULT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS workers (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      mobile TEXT DEFAULT '',
-      boothNo INTEGER DEFAULT NULL,
-      village TEXT DEFAULT '',
-      zone TEXT DEFAULT '',
-      role TEXT DEFAULT 'Booth Karyakarta',
-      remarks TEXT DEFAULT '',
-      photo TEXT DEFAULT NULL
+    CREATE TABLE IF NOT EXISTS otp_codes (
+      id SERIAL PRIMARY KEY,
+      user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+      mobile TEXT NOT NULL,
+      purpose TEXT NOT NULL,
+      code TEXT NOT NULL,
+      expires_at TIMESTAMPTZ NOT NULL,
+      used BOOLEAN DEFAULT FALSE,
+      created_at TIMESTAMPTZ DEFAULT NOW()
     );
 
     CREATE TABLE IF NOT EXISTS voters (
-      id TEXT PRIMARY KEY,
-      sno INTEGER DEFAULT NULL,
-      boothNo INTEGER NOT NULL,
-      nameEn TEXT DEFAULT '',
-      nameHi TEXT DEFAULT '',
-      fatherEn TEXT DEFAULT '',
-      fatherHi TEXT DEFAULT '',
-      age INTEGER DEFAULT NULL,
+      id BIGSERIAL PRIMARY KEY,
+      constituency_id INTEGER NOT NULL REFERENCES constituencies(id) ON DELETE CASCADE,
+      booth_id INTEGER REFERENCES booths(id) ON DELETE CASCADE,
+      booth_no INTEGER NOT NULL,
+      sno INTEGER,
+      name_en TEXT DEFAULT '',
+      name_hi TEXT DEFAULT '',
+      father_en TEXT DEFAULT '',
+      father_hi TEXT DEFAULT '',
+      age INTEGER,
       gender TEXT DEFAULT '',
-      houseNo TEXT DEFAULT '',
-      village TEXT DEFAULT '',
-      voterId TEXT DEFAULT '',
-      pollingBooth TEXT DEFAULT '',
+      house_no TEXT DEFAULT '',
+      village_name TEXT DEFAULT '',
+      epic_no TEXT DEFAULT '',
+      polling_booth TEXT DEFAULT '',
       mobile TEXT DEFAULT '',
-      green INTEGER DEFAULT 0
+      green BOOLEAN DEFAULT FALSE,
+      green_marked_by_id TEXT,
+      green_marked_by_name TEXT DEFAULT '',
+      green_marked_at TIMESTAMPTZ,
+      added_manually BOOLEAN DEFAULT FALSE,
+      missing_in_latest_list BOOLEAN DEFAULT FALSE,
+      import_batch_id TEXT REFERENCES import_batches(id) ON DELETE SET NULL,
+      updated_at TIMESTAMPTZ DEFAULT NOW()
     );
-
-    CREATE INDEX IF NOT EXISTS idx_voters_booth ON voters(boothNo);
-    CREATE INDEX IF NOT EXISTS idx_voters_green ON voters(boothNo, green);
-    CREATE INDEX IF NOT EXISTS idx_voters_voterId ON voters(voterId);
+    CREATE INDEX IF NOT EXISTS idx_voters_booth_sno ON voters(booth_id, sno);
+    CREATE INDEX IF NOT EXISTS idx_voters_const_booth_green ON voters(constituency_id, booth_id, green);
+    CREATE INDEX IF NOT EXISTS idx_voters_epic ON voters(constituency_id, epic_no) WHERE epic_no <> '';
+    CREATE INDEX IF NOT EXISTS idx_voters_gender_age ON voters(booth_id, gender, age);
 
     CREATE TABLE IF NOT EXISTS campaign_tasks (
       id TEXT PRIMARY KEY,
       title TEXT NOT NULL,
-      boothNo INTEGER DEFAULT NULL,
-      zone TEXT DEFAULT '',
-      assignee TEXT DEFAULT '',
-      due TEXT DEFAULT '',
+      details TEXT DEFAULT '',
+      constituency_id INTEGER REFERENCES constituencies(id) ON DELETE CASCADE,
+      zone_id INTEGER REFERENCES zones(id) ON DELETE SET NULL,
+      booth_id INTEGER REFERENCES booths(id) ON DELETE CASCADE,
+      booth_no INTEGER,
+      assignee_name TEXT DEFAULT '',
+      start_date DATE,
+      due_date DATE,
       status TEXT DEFAULT 'Pending',
-      notes TEXT DEFAULT ''
+      completion_note TEXT DEFAULT '',
+      completed_by_name TEXT DEFAULT '',
+      completed_at TIMESTAMPTZ,
+      created_by_id TEXT,
+      created_by_name TEXT,
+      created_at TIMESTAMPTZ DEFAULT NOW()
     );
+    CREATE INDEX IF NOT EXISTS idx_tasks_booth ON campaign_tasks(booth_id, status);
+    CREATE INDEX IF NOT EXISTS idx_tasks_const ON campaign_tasks(constituency_id, status);
 
     CREATE TABLE IF NOT EXISTS maps (
       key TEXT PRIMARY KEY,
+      constituency_id INTEGER REFERENCES constituencies(id) ON DELETE CASCADE,
       title TEXT NOT NULL,
-      imageData TEXT NOT NULL
+      image_data TEXT NOT NULL,
+      created_at TIMESTAMPTZ DEFAULT NOW()
     );
+
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id BIGSERIAL PRIMARY KEY,
+      user_id TEXT,
+      user_name TEXT,
+      user_role TEXT,
+      action TEXT NOT NULL,
+      module TEXT NOT NULL,
+      record_id TEXT,
+      summary TEXT DEFAULT '',
+      old_value JSONB,
+      new_value JSONB,
+      ip_address TEXT DEFAULT '',
+      user_agent TEXT DEFAULT '',
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_audit_action ON audit_logs(action, module);
   `);
-
-  seedIfEmpty();
-}
-
-function seedIfEmpty() {
-  const boothCount = db.prepare('SELECT COUNT(*) as c FROM booths').get().c;
-  const userCount = db.prepare('SELECT COUNT(*) as c FROM users').get().c;
-
-  if (userCount === 0) {
-    const insertUser = db.prepare(`
-      INSERT INTO users (id, username, passwordHash, name, role, assignedZone, assignedBooth, mobile)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    insertUser.run(uid('usr'), 'admin', hashPassword('admin123'), 'Chief Election Admin', 'admin', '', null, '9812000000');
-    insertUser.run(uid('usr'), 'ramesh', hashPassword('zone123'), 'Ramesh Arora (Zone Parbhari)', 'zone_parbhari', 'FATEHABAD SHEHRI', null, '9812420225');
-    insertUser.run(uid('usr'), 'booth1', hashPassword('booth123'), 'Khanpur Booth Worker', 'booth_worker', '', 1, '9416112954');
-    console.log('Seeded default users: admin / admin123, ramesh / zone123, booth1 / booth123');
-  }
-
-  if (boothCount > 0) {
-    return;
-  }
-
-  console.log('Seeding database from Fatehabad HTML dataset...');
-  const { booths: boothsSeed, workers: workersSeed, voters: votersSeed } = extractSeedFromHtml();
-
-  db.exec('BEGIN TRANSACTION;');
-  try {
-    // 1. Meta
-    const upsertMeta = db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)');
-    upsertMeta.run('state', 'Haryana');
-    upsertMeta.run('district', 'Fatehabad');
-    upsertMeta.run('constituency', 'Fatehabad');
-    upsertMeta.run('constNo', '40');
-
-    // 2. Zones
-    const zoneMap = new Map();
-    boothsSeed.forEach(b => {
-      const zname = (b.zone || '').trim();
-      if (zname && !zoneMap.has(zname)) {
-        zoneMap.set(zname, {
-          id: uid('zone'),
-          name: zname,
-          parbhari: (b.zoneIncharge || '').trim(),
-          mobile: ''
-        });
-      } else if (zname && zoneMap.has(zname) && !zoneMap.get(zname).parbhari && b.zoneIncharge) {
-        zoneMap.get(zname).parbhari = b.zoneIncharge.trim();
-      }
-    });
-
-    const insertZone = db.prepare('INSERT OR IGNORE INTO zones (id, name, parbhari, mobile) VALUES (?, ?, ?, ?)');
-    for (const z of zoneMap.values()) {
-      insertZone.run(z.id, z.name, z.parbhari, z.mobile);
-    }
-
-    // 3. Villages
-    const villageMap = new Map();
-    boothsSeed.forEach(b => {
-      const vname = (b.village || '').trim();
-      if (vname && !villageMap.has(vname)) {
-        villageMap.set(vname, {
-          id: uid('vil'),
-          name: vname,
-          zone: (b.zone || '').trim()
-        });
-      } else if (vname && villageMap.has(vname) && !villageMap.get(vname).zone && b.zone) {
-        villageMap.get(vname).zone = b.zone.trim();
-      }
-    });
-
-    const insertVillage = db.prepare('INSERT OR IGNORE INTO villages (id, name, zone) VALUES (?, ?, ?)');
-    for (const v of villageMap.values()) {
-      insertVillage.run(v.id, v.name, v.zone);
-    }
-
-    // 4. Booths
-    const insertBooth = db.prepare(`
-      INSERT OR REPLACE INTO booths (
-        id, boothNo, village, zone, totalVoters, poll70, target38, hhTarget, green, zoneIncharge, boothIncharge, mobile, mapImage
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    const boothLookup = new Map();
-    boothsSeed.forEach(b => {
-      const bObj = {
-        id: uid('bth'),
-        boothNo: Number(b.boothNo),
-        village: (b.village || '').trim(),
-        zone: (b.zone || '').trim(),
-        totalVoters: Number(b.totalVoters) || 0,
-        poll70: Number(b.poll70) || Math.round((Number(b.totalVoters) || 0) * 0.7 * 10) / 10,
-        target38: Number(b.target38) || Math.round((Number(b.totalVoters) || 0) * 0.38 * 10) / 10,
-        hhTarget: Number(b.hhTarget) || 72,
-        green: typeof b.green === 'number' ? b.green : 0,
-        zoneIncharge: (b.zoneIncharge || '').trim(),
-        boothIncharge: (b.boothIncharge || '').trim(),
-        mobile: String(b.mobile || '').trim()
-      };
-      boothLookup.set(bObj.boothNo, bObj);
-      insertBooth.run(
-        bObj.id, bObj.boothNo, bObj.village, bObj.zone,
-        bObj.totalVoters, bObj.poll70, bObj.target38, bObj.hhTarget,
-        bObj.green, bObj.zoneIncharge, bObj.boothIncharge, bObj.mobile, null
-      );
-    });
-
-    // 5. Workers
-    const insertWorker = db.prepare(`
-      INSERT INTO workers (id, name, mobile, boothNo, village, zone, role, remarks, photo)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    workersSeed.forEach(w => {
-      const b = boothLookup.get(Number(w.boothNo));
-      insertWorker.run(
-        uid('wrk'),
-        (w.name || '').trim(),
-        String(w.mobile || '').trim(),
-        w.boothNo ? Number(w.boothNo) : null,
-        b ? b.village : '',
-        b ? b.zone : '',
-        w.role || 'Booth Karyakarta',
-        (w.remarks || '').trim(),
-        null
-      );
-    });
-
-    // 6. Voters
-    const insertVoter = db.prepare(`
-      INSERT INTO voters (
-        id, sno, boothNo, nameEn, nameHi, fatherEn, fatherHi, age, gender, houseNo, village, voterId, pollingBooth, mobile, green
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    votersSeed.forEach(v => {
-      insertVoter.run(
-        uid('vtr'),
-        v.sno ? Number(v.sno) : null,
-        Number(v.boothNo),
-        (v.nameEn || '').trim(),
-        (v.nameHi || '').trim(),
-        (v.fatherEn || '').trim(),
-        (v.fatherHi || '').trim(),
-        v.age ? Number(v.age) : null,
-        (v.gender || '').trim(),
-        String(v.houseNo ?? '').trim(),
-        (v.village || '').trim(),
-        (v.voterId || '').trim(),
-        (v.pollingBooth || '').trim(),
-        String(v.mobile || '').trim(),
-        v.green ? 1 : 0
-      );
-    });
-
-    // 7. Sample Campaign Tasks
-    const insertTask = db.prepare(`
-      INSERT INTO campaign_tasks (id, title, boothNo, zone, assignee, due, status, notes)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    insertTask.run(uid('task'), 'Door-to-door voter list distribution & verification', 1, '', 'CHAND SINGH', '2026-12-05', 'In Progress', 'Cover all households in Khanpur');
-    insertTask.run(uid('task'), 'Booth committee verification & WhatsApp group setup', 6, 'FATEHABAD SHEHRI', 'RAMESH ARORA', '2026-12-10', 'Pending', 'Verify booth agents');
-    insertTask.run(uid('task'), 'Green voter slip printing for Bhattukalan Zone', 130, 'BHATTUKALAN', 'MADAM SANTOSH MACHRA', '2026-12-01', 'Done', 'Completed 331 green markings');
-
-    db.exec('COMMIT;');
-    console.log('Database seeded successfully!');
-  } catch (err) {
-    db.exec('ROLLBACK;');
-    console.error('Error seeding database:', err);
-    throw err;
-  }
 }
 
 module.exports = {
-  db,
+  pool,
+  query,
   uid,
   hashPassword,
-  initDatabase,
-  seedIfEmpty
+  verifyPassword,
+  validatePasswordPolicy,
+  generateTempPassword,
+  generateOtp,
+  logAudit,
+  initSchema
 };

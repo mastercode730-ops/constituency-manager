@@ -1,7 +1,7 @@
 node_modules/
-data/constituency.db
-data/constituency.db-shm
-data/constituency.db-wal
+data/constituency.db*
+data/extracted/fatehabad_voters.csv
+data/extracted/*.gz
 .env
 .DS_Store
 *.log
