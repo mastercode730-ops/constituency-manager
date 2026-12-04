@@ -22,7 +22,7 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 // Health check
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, service: 'INLD One Portal', version: '2.0.0' });
+  res.json({ ok: true, service: 'MY INLD — Digital Organisation & Management System', version: '2.1.0' });
 });
 
 // Mount modular API routes

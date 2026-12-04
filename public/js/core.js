@@ -274,15 +274,30 @@ async function enterPortal() {
   BOOT = data;
   CURRENT_USER = data.user;
 
-  // Apply sidebar user label & strict permission visibility (US-3.5 AC5)
-  document.getElementById('sidebarUserName').textContent = CURRENT_USER.name;
+  // Apply top-right Admin profile with photo + top-left Settings menu for Admin
+  document.getElementById('topUserName').textContent = CURRENT_USER.name;
   let areaBadge = CURRENT_USER.role_label;
   if (CURRENT_USER.booth_no) areaBadge += ` · Booth ${CURRENT_USER.booth_no}`;
   else if (CURRENT_USER.zone_name) areaBadge += ` · ${CURRENT_USER.zone_name}`;
   else if (CURRENT_USER.constituency_name) areaBadge += ` · ${CURRENT_USER.constituency_name}`;
   else if (CURRENT_USER.district_name) areaBadge += ` · ${CURRENT_USER.district_name}`;
   else if (CURRENT_USER.cell_name) areaBadge += ` · ${CURRENT_USER.cell_name}`;
-  document.getElementById('sidebarUserRole').textContent = areaBadge;
+  document.getElementById('topUserRole').textContent = areaBadge;
+
+  const avatarWrap = document.getElementById('topAdminAvatarWrap');
+  if (avatarWrap) {
+    if (CURRENT_USER.photo) {
+      avatarWrap.innerHTML = `<img src="${CURRENT_USER.photo}" class="top-admin-avatar" alt="User">`;
+    } else {
+      const initChar = (CURRENT_USER.name || 'A').trim().charAt(0).toUpperCase();
+      avatarWrap.innerHTML = `<div class="top-admin-avatar">${esc(initChar)}</div>`;
+    }
+  }
+
+  // Show top-left Settings dropdown when Admin / user has any Settings permission
+  const hasAnySettings = hasPerm('users_manage') || hasPerm('master_settings') || hasPerm('import_manage') || hasPerm('audit_view');
+  const setWrap = document.getElementById('topSettingsWrap');
+  if (setWrap) setWrap.classList.toggle('hidden', !hasAnySettings);
 
   document.querySelectorAll('#navTabs button[data-perm]').forEach(btn => {
     btn.style.display = hasPerm(btn.dataset.perm) ? 'flex' : 'none';
@@ -364,6 +379,18 @@ async function onTopZoneChange(val) {
 }
 
 /* ============================= NAVIGATION ============================= */
+function toggleTopSettingsMenu(e) {
+  e.stopPropagation();
+  document.getElementById('topSettingsMenu')?.classList.toggle('hidden');
+}
+function openTopSettingTab(tab) {
+  document.getElementById('topSettingsMenu')?.classList.add('hidden');
+  switchTab(tab);
+}
+document.addEventListener('click', () => {
+  document.getElementById('topSettingsMenu')?.classList.add('hidden');
+});
+
 document.getElementById('navTabs').addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-tab]');
   if (!btn) return;
@@ -416,55 +443,52 @@ PANEL_RENDERERS.dashboard = async function (el) {
   el.innerHTML = `
   <div class="section-head">
     <div>
-      <h2>${isBooth ? `Booth ${CURRENT_USER.booth_no} Dashboard` : 'INLD One Portal — Dashboard'}</h2>
-      <p>${CURRENT_USER.role_label} view · Fixed target rule: ${data.settings.turnoutPct}% Poll · ${data.settings.targetPct}% of Total Voters</p>
+      <h2>${isBooth ? `Booth ${CURRENT_USER.booth_no} Dashboard` : 'MY INLD — Dashboard'}</h2>
+      <p>Digital Organisation &amp; Management System · ${CURRENT_USER.role_label} · Fixed target: ${data.settings.turnoutPct}% Poll · ${data.settings.targetPct}% of Total</p>
     </div>
     <div class="head-actions">
-      ${hasPerm('voters_view') ? `<button class="btn" onclick="switchTab('voters')">☰ Open Voter Marking →</button>` : ''}
-      ${hasPerm('people_add') ? `<button class="btn gold" onclick="openPersonFormModal()">＋ Add Person</button>` : ''}
+      ${hasPerm('voters_view') ? `<button class="btn sm" onclick="switchTab('voters')">☰ Voter Marking →</button>` : ''}
+      ${hasPerm('people_add') ? `<button class="btn sm gold" onclick="openPersonFormModal()">＋ Add Worker / OB</button>` : ''}
     </div>
   </div>
 
-  <!-- Top KPIs -->
-  <div class="grid cols-4" style="margin-bottom:14px;">
-    <div class="kpi clickable" onclick="switchTab('office_bearers')">
+  <!-- Compact Dashboard Number Squares -->
+  <div class="grid cols-kpi" style="margin-bottom:14px;">
+    <div class="kpi clickable" onclick="openUnifiedPeople('office_bearer')">
       <div class="n">${fmt(c.officeBearers)}</div>
-      <div class="l">Office Bearers (Padadhikari)</div>
+      <div class="l">Office Bearers</div>
     </div>
-    <div class="kpi clickable" onclick="switchTab('workers')">
+    <div class="kpi clickable" onclick="openUnifiedPeople('worker')">
       <div class="n">${fmt(c.workers)}</div>
-      <div class="l">Karyakarta / Workers</div>
+      <div class="l">Workers</div>
     </div>
     <div class="kpi clickable" onclick="switchTab('voters')">
       <div class="n">${fmt(c.totalVoters)}</div>
       <div class="l">Total Voters (${fmt(c.booths)} booths)</div>
     </div>
     <div class="kpi clickable" onclick="switchTab('targetsheet')">
-      <div class="n" style="color:var(--primary)">${fmt(c.totalGreen)} <span style="font-size:14px;color:var(--ink-soft)">/ ${fmt(c.totalTarget)}</span></div>
-      <div class="l">Green Marked vs ${data.settings.targetPct}% Target (${targetPctDone}%)</div>
+      <div class="n" style="color:var(--primary)">${fmt(c.totalGreen)} <span style="font-size:12px;color:var(--ink-soft)">/ ${fmt(c.totalTarget)}</span></div>
+      <div class="l">Green vs 38% Target (${targetPctDone}%)</div>
       <div class="barbg"><div class="barfill" style="width:${Math.min(100, targetPctDone)}%; background:var(--primary)"></div></div>
     </div>
-  </div>
-
-  ${!isBooth ? `
-  <div class="grid cols-4" style="margin-bottom:16px;">
+    ${!isBooth ? `
     <div class="kpi clickable" onclick="switchTab('targetsheet')">
       <div class="n" style="color:${c.totalShortfall > 0 ? 'var(--red)' : 'var(--primary)'}">${fmt(c.totalShortfall)}</div>
-      <div class="l">Total Supporter Shortfall</div>
+      <div class="l">Supporter Shortfall</div>
     </div>
     <div class="kpi clickable" onclick="switchTab('booths')">
       <div class="n" style="color:var(--amber)">${fmt(c.boothsWithoutWorker)}</div>
-      <div class="l">Booths Without Worker</div>
+      <div class="l">No-Worker Booths</div>
     </div>
-    <div class="kpi clickable" onclick="switchTab('users')">
+    <div class="kpi clickable" onclick="openTopSettingTab('users')">
       <div class="n" style="color:var(--amber)">${fmt(c.boothsWithoutAdmin)}</div>
-      <div class="l">Booths Without Booth Admin</div>
+      <div class="l">No-Admin Booths</div>
     </div>
     <div class="kpi clickable" onclick="switchTab('drilldown')">
       <div class="n">${c.districts} / ${c.constituencies}</div>
-      <div class="l">Districts / Constituencies · ${c.zones} Zones</div>
-    </div>
-  </div>` : ''}
+      <div class="l">Districts / Seats · ${c.zones} Zones</div>
+    </div>` : ''}
+  </div>
 
   <!-- Charts Row for Admin / District / Constituency -->
   ${!isBooth && CURRENT_USER.role_scope !== 'zone' ? `

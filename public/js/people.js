@@ -116,28 +116,67 @@ function renderPeopleFilterBar(isOB) {
   </div>`;
 }
 
-// Workers / Karyakarta List (US-5.5)
+let UNIFIED_PEOPLE_MODE = 'both'; // 'both' | 'worker' | 'office_bearer'
+let PEOPLE_VIEW_MODE = 'table';   // 'table' | 'cards'
+
+function openUnifiedPeople(mode = 'both') {
+  UNIFIED_PEOPLE_MODE = mode;
+  PEOPLE_VIEW_MODE = mode === 'office_bearer' ? 'cards' : 'table';
+  PEOPLE_FILTERS.page = 1;
+  switchTab('workers');
+}
+
+// Unified Workers & Office Bearers Screen (Opens in ONE key — Client Feedback #8 & #9)
 PANEL_RENDERERS.workers = async function (el) {
-  const qs = buildPeopleQuery('both');
+  const qs = buildPeopleQuery(UNIFIED_PEOPLE_MODE);
   const res = await api(`/api/people?${qs.toString()}`);
   LAST_PEOPLE_ROWS = res.people || [];
+
+  const titleLabel = UNIFIED_PEOPLE_MODE === 'office_bearer'
+    ? 'Office Bearers'
+    : UNIFIED_PEOPLE_MODE === 'worker'
+      ? 'Workers'
+      : 'Workers & Office Bearers';
 
   el.innerHTML = `
   <div class="section-head">
     <div>
-      <h2>Karyakarta / Workers <span class="badge green">${fmt(res.total)}</span></h2>
-      <p>Party workers and booth committee members across your area. Click any row to view full profile.</p>
+      <h2>${titleLabel} <span class="badge green">${fmt(res.total)}</span></h2>
+      <p>View and manage Workers and Office Bearers together from one screen. Click any record for full profile.</p>
     </div>
     <div class="head-actions">
-      ${hasPerm('idcards_generate') ? `<button class="btn outline" onclick="openBulkIdCardsFromCurrentFilter('both')">▭ Bulk ID Cards</button>` : ''}
+      <div class="seg-switch">
+        <button class="${UNIFIED_PEOPLE_MODE === 'both' ? 'active' : ''}" onclick="UNIFIED_PEOPLE_MODE='both'; PEOPLE_FILTERS.page=1; switchTab('workers');">All</button>
+        <button class="${UNIFIED_PEOPLE_MODE === 'worker' ? 'active' : ''}" onclick="UNIFIED_PEOPLE_MODE='worker'; PEOPLE_FILTERS.page=1; switchTab('workers');">Workers</button>
+        <button class="${UNIFIED_PEOPLE_MODE === 'office_bearer' ? 'active' : ''}" onclick="UNIFIED_PEOPLE_MODE='office_bearer'; PEOPLE_FILTERS.page=1; switchTab('workers');">Office Bearers</button>
+      </div>
+      <button class="btn sm ${PEOPLE_VIEW_MODE === 'table' ? '' : 'outline'}" onclick="PEOPLE_VIEW_MODE='table'; switchTab('workers');">☰ Table</button>
+      <button class="btn sm ${PEOPLE_VIEW_MODE === 'cards' ? '' : 'outline'}" onclick="PEOPLE_VIEW_MODE='cards'; switchTab('workers');">⊞ Cards</button>
+      ${hasPerm('idcards_generate') ? `<button class="btn sm outline" onclick="openBulkIdCardsFromCurrentFilter(UNIFIED_PEOPLE_MODE)">▭ Bulk ID Cards</button>` : ''}
       ${hasPerm('export_data') ? `
-        <button class="btn outline" onclick="exportPeopleExcel('both')">⇩ Excel</button>
-        <button class="btn outline" onclick="exportPeoplePDF('both')">⇩ PDF</button>
+        <button class="btn sm outline" onclick="exportPeopleExcel(UNIFIED_PEOPLE_MODE)">⇩ Excel</button>
+        <button class="btn sm outline" onclick="exportPeoplePDF(UNIFIED_PEOPLE_MODE)">⇩ PDF</button>
       ` : ''}
-      ${hasPerm('people_add') ? `<button class="btn gold" onclick="openPersonFormModal()">＋ Add Person</button>` : ''}
+      ${hasPerm('people_add') ? `<button class="btn sm gold" onclick="openPersonFormModal()">＋ Add Worker / OB</button>` : ''}
     </div>
   </div>
-  ${renderPeopleFilterBar(false)}
+  ${renderPeopleFilterBar(UNIFIED_PEOPLE_MODE === 'office_bearer')}
+  ${PEOPLE_VIEW_MODE === 'cards' ? `
+    <div class="photo-card-grid">
+      ${LAST_PEOPLE_ROWS.map(p => `
+        <div class="person-card" onclick="openPersonDetailModal('${p.id}')">
+          ${p.photo ? `<img class="avatar" src="${p.photo}">` : `<div class="avatar">${p.person_type === 'office_bearer' ? '★' : '☺'}</div>`}
+          <div style="min-width:0; flex:1;">
+            <span class="badge ${p.person_type === 'office_bearer' ? 'gold' : 'green'}" style="margin-bottom:4px;">${p.post_name ? `${esc(p.post_level || '')}: ${esc(p.post_name)}` : 'Worker'}</span>
+            <div style="font-weight:700; font-size:14.5px; color:var(--primary-dark);">${esc(p.name)}</div>
+            <div class="hint" style="margin:2px 0;">${esc(p.constituency_name || p.district_name || 'Haryana')}${p.booth_no ? ' · Booth ' + p.booth_no : ''}</div>
+            <div style="font-size:12px; font-weight:600; margin-top:4px;">📞 ${esc(p.mobile || '—')}</div>
+            ${p.cell_name ? `<span class="badge green" style="margin-top:4px;">${esc(p.cell_name)}</span>` : ''}
+          </div>
+        </div>
+      `).join('') || '<div class="card empty" style="grid-column:1/-1;">No matching workers or office bearers found.</div>'}
+    </div>
+  ` : `
   <div class="card">
     <div class="table-wrap">
       <table>
@@ -165,7 +204,7 @@ PANEL_RENDERERS.workers = async function (el) {
                 ${hasPerm('people_delete') && !p.is_deleted ? `<button class="icon-btn" title="Soft Delete" onclick="openSoftDeletePersonModal('${p.id}')">🗑</button>` : ''}
               </td>
             </tr>
-          `).join('') || '<tr><td colspan="11" class="empty">No matching party members found.</td></tr>'}
+          `).join('') || '<tr><td colspan="11" class="empty">No matching workers or office bearers found.</td></tr>'}
         </tbody>
       </table>
     </div>
@@ -175,70 +214,15 @@ PANEL_RENDERERS.workers = async function (el) {
         <span class="hint">Page ${res.page} of ${res.pages} (${fmt(res.total)} total)</span>
         <button class="btn sm outline" onclick="PEOPLE_FILTERS.page=Math.min(${res.pages},PEOPLE_FILTERS.page+1); switchTab('workers');" ${res.page >= res.pages ? 'disabled' : ''}>Next →</button>
       </div>` : ''}
-  </div>
+  </div>`}
   `;
 };
 
-// Office Bearers with Photos (US-5.4 — Switchable Photo Cards / Table, sorted by Post Rank!)
+// Keep alias in case any deep link opens office_bearers directly
 PANEL_RENDERERS.office_bearers = async function (el) {
-  const qs = buildPeopleQuery('office_bearer');
-  const res = await api(`/api/people?${qs.toString()}`);
-  LAST_PEOPLE_ROWS = res.people || [];
-
-  el.innerHTML = `
-  <div class="section-head">
-    <div>
-      <h2>Office Bearers (Padadhikari) <span class="badge gold">${fmt(res.total)}</span></h2>
-      <p>Sorted by Post Rank (President first). Switch between Photo Cards and Table view.</p>
-    </div>
-    <div class="head-actions">
-      <button class="btn sm ${OB_VIEW_MODE === 'cards' ? '' : 'outline'}" onclick="OB_VIEW_MODE='cards'; switchTab('office_bearers');">⊞ Photo Cards</button>
-      <button class="btn sm ${OB_VIEW_MODE === 'table' ? '' : 'outline'}" onclick="OB_VIEW_MODE='table'; switchTab('office_bearers');">☰ Table</button>
-      ${hasPerm('export_data') ? `
-        <button class="btn outline" onclick="exportPeopleExcel('office_bearer')">⇩ Excel</button>
-        <button class="btn outline" onclick="exportPeoplePDF('office_bearer')">⇩ PDF with Photos</button>
-      ` : ''}
-      ${hasPerm('people_add') ? `<button class="btn gold" onclick="openPersonFormModal()">＋ Add Office Bearer</button>` : ''}
-    </div>
-  </div>
-  ${renderPeopleFilterBar(true)}
-  ${OB_VIEW_MODE === 'cards' ? `
-    <div class="photo-card-grid">
-      ${LAST_PEOPLE_ROWS.map(p => `
-        <div class="person-card" onclick="openPersonDetailModal('${p.id}')">
-          ${p.photo ? `<img class="avatar" src="${p.photo}">` : `<div class="avatar">★</div>`}
-          <div style="min-width:0; flex:1;">
-            <span class="badge gold" style="margin-bottom:4px;">${esc(p.post_level || '')} ${esc(p.post_name || 'Office Bearer')}</span>
-            <div style="font-weight:700; font-size:14.5px; color:var(--primary-dark);">${esc(p.name)}</div>
-            <div class="hint" style="margin:2px 0;">${esc(p.constituency_name || p.district_name || 'Haryana')}${p.booth_no ? ' · Booth ' + p.booth_no : ''}</div>
-            <div style="font-size:12px; font-weight:600; margin-top:4px;">📞 ${esc(p.mobile || '—')}</div>
-            ${p.cell_name ? `<span class="badge green" style="margin-top:4px;">${esc(p.cell_name)}</span>` : ''}
-          </div>
-        </div>
-      `).join('') || '<div class="card empty" style="grid-column:1/-1;">No office bearers found for this area/filter.</div>'}
-    </div>
-  ` : `
-    <div class="card"><div class="table-wrap"><table>
-      <thead><tr><th>Photo</th><th>Rank &amp; Post</th><th>Name</th><th>Mobile</th><th>District / Seat</th><th>Zone / Booth</th><th>Cell</th><th></th></tr></thead>
-      <tbody>
-        ${LAST_PEOPLE_ROWS.map(p => `
-          <tr style="cursor:pointer" onclick="openPersonDetailModal('${p.id}')">
-            <td>${p.photo ? `<img class="photo-thumb" src="${p.photo}">` : `<div class="photo-thumb" style="display:flex;align-items:center;justify-content:center;">★</div>`}</td>
-            <td><span class="badge gold">${esc(p.post_level)} — ${esc(p.post_name)}</span></td>
-            <td><b>${esc(p.name)}</b></td>
-            <td>${esc(p.mobile || '—')}</td>
-            <td>${esc(p.district_name || '')} / ${esc(p.constituency_name || '')}</td>
-            <td>${esc(p.zone_name || '—')} / B-${p.booth_no || '—'}</td>
-            <td>${esc(p.cell_name || '—')}</td>
-            <td onclick="event.stopPropagation()">
-              ${hasPerm('people_edit') ? `<button class="icon-btn" onclick="openPersonFormModal('${p.id}')">✎</button>` : ''}
-            </td>
-          </tr>
-        `).join('') || '<tr><td colspan="8" class="empty">No office bearers found.</td></tr>'}
-      </tbody>
-    </table></div></div>
-  `}
-  `;
+  UNIFIED_PEOPLE_MODE = 'office_bearer';
+  PEOPLE_VIEW_MODE = 'cards';
+  await PANEL_RENDERERS.workers(el);
 };
 
 /* ============================= COMMON ADD / EDIT PERSON FORM (US-5.1, US-5.2, US-5.3, US-13.1) ============================= */
@@ -274,7 +258,7 @@ async function openPersonFormModal(editId = null) {
 
   openModal(`
     <h3>${p ? 'Edit Party Member' : 'Add Office Bearer / Worker (Common Form)'}</h3>
-    <p class="hint" style="margin-top:-6px; margin-bottom:12px;">Choosing a Post automatically marks the person as an <b>Office Bearer</b>; leaving Post empty saves as a <b>Worker (Karyakarta)</b>.</p>
+    <p class="hint" style="margin-top:-6px; margin-bottom:12px;">Choosing a Post automatically marks the person as an <b>Office Bearer</b>; leaving Post empty saves as a <b>Worker</b>.</p>
 
     <!-- Step 1: State / District / Constituency (US-5.1 AC1) -->
     <div style="background:var(--primary-soft); padding:10px 12px; border-radius:8px; margin-bottom:12px;">
@@ -533,7 +517,7 @@ async function openPersonDetailModal(id) {
       <div style="display:flex; gap:16px; align-items:flex-start; flex-wrap:wrap;">
         ${p.photo ? `<img src="${p.photo}" style="width:96px;height:120px;object-fit:cover;border-radius:8px;border:1px solid var(--line);">` : `<div style="width:96px;height:120px;border-radius:8px;background:var(--primary-soft);display:flex;align-items:center;justify-content:center;font-size:38px;color:var(--primary);">☺</div>`}
         <div style="flex:1; min-width:220px;">
-          <span class="badge ${p.person_type === 'office_bearer' ? 'gold' : 'green'}">${p.post_name ? `${esc(p.post_level)} — ${esc(p.post_name)}` : 'Party Worker (Karyakarta)'}</span>
+          <span class="badge ${p.person_type === 'office_bearer' ? 'gold' : 'green'}">${p.post_name ? `${esc(p.post_level)} — ${esc(p.post_name)}` : 'Worker'}</span>
           <h3 style="margin:6px 0 2px;">${esc(p.name)}</h3>
           <div class="hint" style="margin:0 0 8px;">Member ID: <b>${esc(p.member_code || p.id)}</b> · S/o / W/o: <b>${esc(p.father_name || '—')}</b></div>
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; font-size:12.5px;">
@@ -641,7 +625,7 @@ async function exportPeoplePDF(type) {
   const doc = new jsPDF({ orientation: 'landscape' });
   doc.setFontSize(14);
   doc.setTextColor(11, 93, 46);
-  doc.text(`Indian National Lok Dal — ${type === 'office_bearer' ? 'Office Bearers List' : 'Party Workers List'}`, 14, 14);
+  doc.text(`MY INLD — INDIAN NATIONAL LOKDAL (${type === 'office_bearer' ? 'Office Bearers List' : type === 'worker' ? 'Workers List' : 'Workers & Office Bearers List'})`, 14, 14);
   doc.setFontSize(9);
   doc.setTextColor(80);
   doc.text(`Total: ${rows.length} · Generated: ${new Date().toLocaleDateString('en-IN')}`, 14, 20);
@@ -650,7 +634,7 @@ async function exportPeoplePDF(type) {
     startY: 25,
     head: [['S.No', 'Name', 'Father Name', 'Post / Role', 'Category', 'Mobile', 'Constituency', 'Zone', 'Booth']],
     body: rows.map((p, i) => [
-      i + 1, p.name, p.father_name || '', p.post_name ? `${p.post_level}: ${p.post_name}` : 'Karyakarta',
+      i + 1, p.name, p.father_name || '', p.post_name ? `${p.post_level}: ${p.post_name}` : 'Worker',
       p.category_name || '', p.mobile || '', p.constituency_name || '', p.zone_name || '', p.booth_no || ''
     ]),
     styles: { fontSize: 8 },
@@ -725,16 +709,16 @@ PANEL_RENDERERS.idcards = async function (el) {
       <div class="idcard">
         <div class="head">
           <div>
-            <div class="t">INDIAN NATIONAL LOK DAL</div>
-            <div class="t2">${esc(w.constituency_name || w.district_name || 'Haryana')} · Official Party ID</div>
+            <div class="t">INDIAN NATIONAL LOKDAL</div>
+            <div class="t2">MY INLD · ${esc(w.constituency_name || w.district_name || 'Haryana')}</div>
           </div>
-          <div class="inld-emblem" style="width:30px;height:30px;font-size:10px;">INLD</div>
+          <img src="assets/inld-square-logo.png" class="inld-square-img" style="width:32px;height:32px;border-radius:6px;" alt="INLD">
         </div>
         <div class="body">
           ${w.photo ? `<img class="id-photo" src="${w.photo}">` : `<div class="id-photo">☺</div>`}
           <div class="info">
             <p class="name">${esc(w.name)}</p>
-            <span class="role">${esc(w.post_name || 'Karyakarta')}</span>
+            <span class="role">${esc(w.post_name || 'Worker')}</span>
             <dl>
               <dt>Father</dt><dd>${esc(w.father_name || '—')}</dd>
               <dt>Booth</dt><dd>${w.booth_no ? 'Booth ' + w.booth_no : '—'}</dd>
@@ -752,7 +736,7 @@ PANEL_RENDERERS.idcards = async function (el) {
           <img class="qr" src="${w.qrDataUrl}" alt="QR">
         </div>
         <div class="strip"></div>
-        <div class="foot">Valid for INLD organisation &amp; campaign work · Not a government ID</div>
+        <div class="foot"><img src="assets/inld-glasses-green.png" style="height:13px;width:auto;" alt=""> Valid for MY INLD organisation &amp; campaign work</div>
       </div>
     `).join('') || '<div class="empty">No active party members found for ID card generation.</div>'}
   </div>

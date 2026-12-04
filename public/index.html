@@ -3,7 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>INLD One Portal — Party Worker &amp; Constituency Management</title>
+<title>MY INLD — Digital Organisation &amp; Management System</title>
+<link rel="icon" type="image/png" href="assets/inld-square-logo.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
@@ -14,178 +15,236 @@
 </head>
 <body>
 
-<!-- Login Screen (US-1.1, US-1.3, US-13.1, US-13.3 — NO sign-up, NO demo credentials shown) -->
+<!-- Login Screen (Clean invite-only login — NO demo credentials shown) -->
 <div id="loginScreen" class="auth-overlay hidden">
   <div class="auth-card">
-    <div class="auth-brand">
-      <div class="inld-emblem">INLD</div>
-      <div>
-        <h1>INLD One Portal</h1>
-        <div class="sub" style="margin:0;">Indian National Lok Dal · Haryana</div>
+    <!-- Top Green Patti on Login -->
+    <div class="auth-patti">
+      <div class="auth-patti-row">
+        <img src="assets/leader-abhay.jpg" class="abhay" alt="">
+        <img src="assets/leader-ambedkar.png" class="leader" alt="">
+        <img src="assets/leader-devilal.png" class="leader" alt="">
+        <img src="assets/leader-opchautala.png" class="leader" alt="">
       </div>
+      <div class="patti-party-title">INDIAN NATIONAL LOKDAL</div>
+      <div class="patti-party-sub">इंडियन नेशनल लोकदल</div>
     </div>
-    <hr style="border:none;border-top:1px solid var(--line);margin:14px 0;">
 
-    <!-- Standard Login Form -->
-    <form id="loginForm" onsubmit="handleLogin(event)">
-      <div class="field">
-        <label>Username or Registered Mobile</label>
-        <input type="text" id="loginIdentifier" required placeholder="Enter username or 10-digit mobile" autocomplete="username">
-      </div>
-      <div class="field">
-        <label>Password</label>
-        <input type="password" id="loginPassword" required placeholder="Enter password" autocomplete="current-password">
-      </div>
-      <button type="submit" class="btn" style="width:100%; justify-content:center; margin-top:6px;">Sign In →</button>
-      <div class="auth-links">
-        <a onclick="toggleForgotView(true)">Forgot password?</a>
-        <span class="hint" style="margin:0;">Invite-only party portal</span>
-      </div>
-    </form>
-
-    <!-- Forgot Password OTP Form (US-1.3 AC4) -->
-    <form id="forgotForm" class="hidden" onsubmit="handleForgotReset(event)">
-      <h3 style="margin:0 0 10px;">Reset Password via OTP</h3>
-      <div class="field">
-        <label>Registered 10-Digit Mobile</label>
-        <div style="display:flex; gap:6px;">
-          <input type="tel" id="fpMobile" required placeholder="98XXXXXXXX" maxlength="10">
-          <button type="button" class="btn outline sm" onclick="requestForgotOtp()">Send OTP</button>
+    <div class="auth-body">
+      <div class="auth-brand">
+        <div class="auth-brand-left">
+          <img src="assets/inld-square-logo.png" class="inld-square-img" alt="INLD">
+          <div>
+            <h1>MY INLD</h1>
+            <div class="sub">Digital Organisation &amp; Management System</div>
+          </div>
         </div>
+        <img src="assets/inld-glasses-green.png" style="height:26px; width:auto;" alt="INLD Symbol">
       </div>
-      <div id="fpOtpHint" class="hint" style="margin-bottom:8px; color:var(--primary); font-weight:600;"></div>
-      <div class="field">
-        <label>6-Digit OTP</label>
-        <input type="text" id="fpOtp" required placeholder="Enter OTP" maxlength="6">
-      </div>
-      <div class="field">
-        <label>New Password (8+ chars with letters &amp; number)</label>
-        <input type="password" id="fpNewPass" required placeholder="New password">
-      </div>
-      <button type="submit" class="btn" style="width:100%; justify-content:center;">Update Password</button>
-      <div class="auth-links">
-        <a onclick="toggleForgotView(false)">← Back to Login</a>
-      </div>
-    </form>
+      <hr style="border:none;border-top:1px solid var(--line);margin:14px 0;">
 
-    <!-- DPDP Privacy Notice in English & Hindi (US-13.1 AC1) -->
-    <div class="dpdp-notice">
-      <b>Privacy &amp; Data Protection (DPDP Act 2023):</b> Data on this portal is collected strictly for Indian National Lok Dal party organisation &amp; election work and is never shared with any third party.<br>
-      <b>गोपनीयता सूचना:</b> इस पोर्टल का डेटा केवल इंडियन नेशनल लोकदल के संगठन एवं चुनाव कार्य हेतु है और किसी तीसरे पक्ष से साझा नहीं किया जाता।
+      <!-- Standard Login Form -->
+      <form id="loginForm" onsubmit="handleLogin(event)">
+        <div class="field">
+          <label>Username or Registered Mobile</label>
+          <input type="text" id="loginIdentifier" required placeholder="Enter username or 10-digit mobile" autocomplete="username">
+        </div>
+        <div class="field">
+          <label>Password</label>
+          <input type="password" id="loginPassword" required placeholder="Enter password" autocomplete="current-password">
+        </div>
+        <button type="submit" class="btn" style="width:100%; justify-content:center; margin-top:6px;">Sign In →</button>
+        <div class="auth-links">
+          <a onclick="toggleForgotView(true)">Forgot password?</a>
+          <span class="hint" style="margin:0;">Invite-only party portal</span>
+        </div>
+      </form>
+
+      <!-- Forgot Password OTP Form -->
+      <form id="forgotForm" class="hidden" onsubmit="handleForgotReset(event)">
+        <h3 style="margin:0 0 10px;">Reset Password via OTP</h3>
+        <div class="field">
+          <label>Registered 10-Digit Mobile</label>
+          <div style="display:flex; gap:6px;">
+            <input type="tel" id="fpMobile" required placeholder="98XXXXXXXX" maxlength="10">
+            <button type="button" class="btn outline sm" onclick="requestForgotOtp()">Send OTP</button>
+          </div>
+        </div>
+        <div id="fpOtpHint" class="hint" style="margin-bottom:8px; color:var(--primary); font-weight:600;"></div>
+        <div class="field">
+          <label>6-Digit OTP</label>
+          <input type="text" id="fpOtp" required placeholder="Enter OTP" maxlength="6">
+        </div>
+        <div class="field">
+          <label>New Password (8+ chars with letters &amp; number)</label>
+          <input type="password" id="fpNewPass" required placeholder="New password">
+        </div>
+        <button type="submit" class="btn" style="width:100%; justify-content:center;">Update Password</button>
+        <div class="auth-links">
+          <a onclick="toggleForgotView(false)">← Back to Login</a>
+        </div>
+      </form>
+
+      <!-- DPDP Privacy Notice in English & Hindi -->
+      <div class="dpdp-notice">
+        <b>Privacy &amp; Data Protection (DPDP Act 2023):</b> Data on this portal is collected strictly for Indian National Lok Dal party organisation &amp; election work and is never shared with any third party.<br>
+        <b>गोपनीयता सूचना:</b> इस पोर्टल का डेटा केवल इंडियन नेशनल लोकदल के संगठन एवं चुनाव कार्य हेतु है और किसी तीसरे पक्ष से साझा नहीं किया जाता।
+      </div>
     </div>
   </div>
 </div>
 
-<!-- Forced First-Login Password Change + OTP Screen (US-1.2 — cannot be skipped) -->
+<!-- Forced First-Login Password Change + OTP Screen -->
 <div id="firstLoginScreen" class="auth-overlay hidden">
   <div class="auth-card">
-    <div class="auth-brand">
-      <div class="inld-emblem">INLD</div>
-      <div>
-        <h1>Set Your Permanent Password</h1>
-        <div class="sub" style="margin:0;">Mandatory first-login security verification</div>
-      </div>
+    <div class="auth-patti">
+      <div class="patti-party-title">INDIAN NATIONAL LOKDAL</div>
+      <div class="patti-party-sub">MY INLD · Security Verification</div>
     </div>
-    <hr style="border:none;border-top:1px solid var(--line);margin:14px 0;">
-    <form onsubmit="handleFirstLoginComplete(event)">
-      <div class="field">
-        <label>New Password (min 8 chars, letters + number)</label>
-        <input type="password" id="flNewPass" required placeholder="Enter strong new password">
-      </div>
-      <div class="field">
-        <label>Confirm New Password</label>
-        <input type="password" id="flConfirmPass" required placeholder="Confirm new password">
-      </div>
-      <div class="field">
-        <label>Verify Registered Mobile via OTP</label>
-        <div style="display:flex; gap:6px;">
-          <input type="text" id="flOtp" required placeholder="6-digit OTP" maxlength="6">
-          <button type="button" class="btn outline sm" onclick="requestFirstLoginOtp()">Send OTP</button>
+    <div class="auth-body">
+      <div class="auth-brand">
+        <div class="auth-brand-left">
+          <img src="assets/inld-square-logo.png" class="inld-square-img" alt="INLD">
+          <div>
+            <h1>Set Permanent Password</h1>
+            <div class="sub">Mandatory first-login verification</div>
+          </div>
         </div>
-        <div id="flOtpHint" class="hint" style="color:var(--primary); font-weight:600;"></div>
       </div>
-      <button type="submit" class="btn" style="width:100%; justify-content:center;">Save Password &amp; Enter Portal →</button>
-    </form>
+      <hr style="border:none;border-top:1px solid var(--line);margin:14px 0;">
+      <form onsubmit="handleFirstLoginComplete(event)">
+        <div class="field">
+          <label>New Password (min 8 chars, letters + number)</label>
+          <input type="password" id="flNewPass" required placeholder="Enter strong new password">
+        </div>
+        <div class="field">
+          <label>Confirm New Password</label>
+          <input type="password" id="flConfirmPass" required placeholder="Confirm new password">
+        </div>
+        <div class="field">
+          <label>Verify Registered Mobile via OTP</label>
+          <div style="display:flex; gap:6px;">
+            <input type="text" id="flOtp" required placeholder="6-digit OTP" maxlength="6">
+            <button type="button" class="btn outline sm" onclick="requestFirstLoginOtp()">Send OTP</button>
+          </div>
+          <div id="flOtpHint" class="hint" style="color:var(--primary); font-weight:600;"></div>
+        </div>
+        <button type="submit" class="btn" style="width:100%; justify-content:center;">Save Password &amp; Enter Portal →</button>
+      </form>
+    </div>
   </div>
 </div>
 
 <!-- Main Application Shell -->
 <div id="app" class="hidden">
-  <aside id="sidebar">
-    <div class="brand">
-      <div class="inld-emblem" style="width:38px;height:38px;font-size:13px;">INLD</div>
-      <div>
-        <h1>INLD One Portal</h1>
-        <div class="sub" id="sidebarSub">HARYANA ORGANISATION</div>
+
+  <!-- TOP GREEN PATTI BANNER:
+       - Top Left: Main Leader (Abhay Singh Chautala) photo WITHOUT heading + Admin Settings dropdown
+       - Top Center: 3 Leader Portraits on Green Patti + "INDIAN NATIONAL LOKDAL" below
+       - Top Right: Glasses Logo + Admin with Photo + Logout -->
+  <header id="topGreenPatti">
+    <div class="patti-left">
+      <button id="mobileMenuBtn" onclick="document.getElementById('sidebar').classList.toggle('open')">☰</button>
+      <img src="assets/leader-abhay.jpg" class="abhay-top-photo" alt="">
+      <div class="top-settings-wrap hidden" id="topSettingsWrap">
+        <button class="top-settings-btn" onclick="toggleTopSettingsMenu(event)">⚙ Settings ▾</button>
+        <div class="top-settings-menu hidden" id="topSettingsMenu">
+          <button onclick="openTopSettingTab('users')"><span class="icon">⚙</span> Users &amp; Roles (RBAC)</button>
+          <button onclick="openTopSettingTab('master')"><span class="icon">⊞</span> Master Settings</button>
+          <button onclick="openTopSettingTab('imports')"><span class="icon">⇪</span> Import Center (PDF/Excel)</button>
+          <button onclick="openTopSettingTab('audit')"><span class="icon">⛨</span> Audit Log</button>
+        </div>
       </div>
     </div>
 
-    <!-- Menu Order strictly per BRD Section 6 & US-3.5 (No Seat, No Chief Election Admin, Workers & ID Cards moved up!) -->
-    <nav class="tabs" id="navTabs">
-      <div class="grp">Overview</div>
-      <button data-tab="dashboard" class="active"><span class="icon">◆</span> Dashboard</button>
-      <button data-tab="drilldown"><span class="icon">◫</span> Area Drill-Down</button>
-
-      <div class="grp">Organisation</div>
-      <button data-tab="workers" data-perm="people_view"><span class="icon">☺</span> Karyakarta / Workers</button>
-      <button data-tab="idcards" data-perm="idcards_generate"><span class="icon">▭</span> ID Cards</button>
-      <button data-tab="office_bearers" data-perm="people_view"><span class="icon">★</span> Office Bearers</button>
-
-      <div class="grp" data-group="structure">Structure</div>
-      <button data-tab="districts" data-perm="area_view"><span class="icon">▤</span> State / Districts</button>
-      <button data-tab="villages" data-perm="area_view"><span class="icon">⌂</span> Villages &amp; Zones</button>
-      <button data-tab="booths" data-perm="area_view"><span class="icon">▦</span> Booths</button>
-
-      <div class="grp" data-group="voters">Voters</div>
-      <button data-tab="voters" data-perm="voters_view"><span class="icon">☰</span> Voter List &amp; Marking</button>
-      <button data-tab="targetsheet" data-perm="target_sheet_view"><span class="icon">⇄</span> Target Sheet</button>
-      <button data-tab="greensheet" data-perm="target_sheet_view"><span class="icon">✓</span> Green Mark Sheet</button>
-
-      <div class="grp" data-group="campaign">Campaign</div>
-      <button data-tab="campaign" data-perm="campaign_view"><span class="icon">◎</span> Target &amp; Campaign</button>
-
-      <div class="grp" data-group="settings">Settings</div>
-      <button data-tab="users" data-perm="users_manage"><span class="icon">⚙</span> Users &amp; Roles</button>
-      <button data-tab="master" data-perm="master_settings"><span class="icon">⊞</span> Master Settings</button>
-      <button data-tab="imports" data-perm="import_manage"><span class="icon">⇪</span> Import Center</button>
-      <button data-tab="audit" data-perm="audit_view"><span class="icon">⛨</span> Audit Log</button>
-
-      <div class="grp">Reference</div>
-      <button data-tab="maps" data-perm="maps_view"><span class="icon">⚑</span> Maps</button>
-      <button data-tab="profile"><span class="icon">◉</span> My Profile</button>
-    </nav>
-
-    <div class="user-box" onclick="switchTab('profile')" title="Open My Profile">
-      <div class="u-name" id="sidebarUserName">—</div>
-      <div class="u-role" id="sidebarUserRole">—</div>
-    </div>
-    <div class="foot">
-      <span>PostgreSQL Live</span>
-      <button class="btn sm outline" style="color:#fff; border-color:rgba(255,255,255,.35); padding:3px 9px;" onclick="handleLogout()">Logout</button>
-    </div>
-  </aside>
-
-  <div id="main">
-    <!-- Top Bar with Step-by-Step Area Selector (US-3.4) -->
-    <div id="topbar">
-      <div class="crumb">
-        <button id="mobileMenuBtn" onclick="document.getElementById('sidebar').classList.toggle('open')">☰</button>
-        <span class="crumb-pill">Haryana</span>
-        <span class="sep">/</span>
-        <select id="topDistrict" onchange="onTopDistrictChange(this.value)"></select>
-        <span class="sep">/</span>
-        <select id="topConstituency" onchange="onTopConstChange(this.value)"></select>
-        <span class="sep">/</span>
-        <select id="topZone" onchange="onTopZoneChange(this.value)"></select>
+    <div class="patti-center">
+      <div class="patti-leaders">
+        <img src="assets/leader-ambedkar.png" alt="">
+        <img src="assets/leader-devilal.png" alt="">
+        <img src="assets/leader-opchautala.png" alt="">
       </div>
-      <div class="stats">
-        <div class="stat"><div class="n" id="topStatBooths">0</div><div class="l">Booths</div></div>
-        <div class="stat"><div class="n" id="topStatVoters">0</div><div class="l">Voters</div></div>
-        <div class="stat"><div class="n" id="topStatGreen" style="color:var(--primary)">0</div><div class="l">Green</div></div>
-        <div class="stat"><div class="n" id="topStatPeople">0</div><div class="l">Party Team</div></div>
-      </div>
+      <div class="patti-party-title">INDIAN NATIONAL LOKDAL</div>
+      <div class="patti-party-sub">इंडियन नेशनल लोकदल</div>
     </div>
-    <div id="content"></div>
+
+    <div class="patti-right">
+      <img src="assets/inld-glasses-white.png" class="inld-glasses-hdr" alt="INLD Glasses">
+      <div class="top-admin-box" onclick="switchTab('profile')" title="Open My Profile">
+        <div id="topAdminAvatarWrap"><div class="top-admin-avatar">A</div></div>
+        <div class="top-admin-meta">
+          <div class="u-name" id="topUserName">—</div>
+          <div class="u-role" id="topUserRole">—</div>
+        </div>
+      </div>
+      <button class="top-logout-btn" onclick="handleLogout()">Logout</button>
+    </div>
+  </header>
+
+  <div id="workspaceShell">
+    <aside id="sidebar">
+      <div class="brand">
+        <img src="assets/inld-square-logo.png" class="inld-square-img" style="width:40px;height:40px;" alt="INLD">
+        <div>
+          <h1>MY INLD</h1>
+          <div class="sub">Digital Organisation &amp; Management System</div>
+        </div>
+      </div>
+
+      <!-- Menu: Unified "Workers & Office Bearers" opens in ONE key! Only "Worker" (no Karyakarta) -->
+      <nav class="tabs" id="navTabs">
+        <div class="grp">Overview</div>
+        <button data-tab="dashboard" class="active"><span class="icon">◆</span> Dashboard</button>
+        <button data-tab="drilldown"><span class="icon">◫</span> Area Drill-Down</button>
+
+        <div class="grp">Organisation</div>
+        <button data-tab="workers" data-perm="people_view"><span class="icon">☺</span> Workers &amp; Office Bearers</button>
+        <button data-tab="idcards" data-perm="idcards_generate"><span class="icon">▭</span> ID Cards</button>
+
+        <div class="grp" data-group="structure">Structure</div>
+        <button data-tab="districts" data-perm="area_view"><span class="icon">▤</span> State / Districts</button>
+        <button data-tab="villages" data-perm="area_view"><span class="icon">⌂</span> Villages &amp; Zones</button>
+        <button data-tab="booths" data-perm="area_view"><span class="icon">▦</span> Booths</button>
+
+        <div class="grp" data-group="voters">Voters</div>
+        <button data-tab="voters" data-perm="voters_view"><span class="icon">☰</span> Voter List &amp; Marking</button>
+        <button data-tab="targetsheet" data-perm="target_sheet_view"><span class="icon">⇄</span> Target Sheet</button>
+        <button data-tab="greensheet" data-perm="target_sheet_view"><span class="icon">✓</span> Green Mark Sheet</button>
+
+        <div class="grp" data-group="campaign">Campaign</div>
+        <button data-tab="campaign" data-perm="campaign_view"><span class="icon">◎</span> Target &amp; Campaign</button>
+
+        <div class="grp">Reference</div>
+        <button data-tab="maps" data-perm="maps_view"><span class="icon">⚑</span> Maps</button>
+        <button data-tab="profile"><span class="icon">◉</span> My Profile</button>
+      </nav>
+
+      <div class="foot">
+        <img src="assets/inld-glasses-white.png" style="height:16px; width:auto; opacity:.85;" alt="">
+        <span>MY INLD · Haryana</span>
+      </div>
+    </aside>
+
+    <div id="main">
+      <!-- Area Selector Bar -->
+      <div id="topbar">
+        <div class="crumb">
+          <span class="crumb-pill">Haryana</span>
+          <span class="sep">/</span>
+          <select id="topDistrict" onchange="onTopDistrictChange(this.value)"></select>
+          <span class="sep">/</span>
+          <select id="topConstituency" onchange="onTopConstChange(this.value)"></select>
+          <span class="sep">/</span>
+          <select id="topZone" onchange="onTopZoneChange(this.value)"></select>
+        </div>
+        <div class="stats">
+          <div class="stat"><div class="n" id="topStatBooths">0</div><div class="l">Booths</div></div>
+          <div class="stat"><div class="n" id="topStatVoters">0</div><div class="l">Voters</div></div>
+          <div class="stat"><div class="n" id="topStatGreen" style="color:var(--primary)">0</div><div class="l">Green</div></div>
+          <div class="stat"><div class="n" id="topStatPeople">0</div><div class="l">Workers &amp; OB</div></div>
+        </div>
+      </div>
+      <div id="content"></div>
+    </div>
   </div>
 </div>
 

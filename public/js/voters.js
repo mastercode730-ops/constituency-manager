@@ -432,7 +432,7 @@ async function exportTargetSheetPDF() {
   const doc = new jsPDF({ orientation: 'landscape' });
   doc.setFontSize(14);
   doc.setTextColor(11, 93, 46);
-  doc.text('INLD One Portal — Target Sheet (Comparison Sheet)', 14, 14);
+  doc.text('MY INLD — Target Sheet (Comparison Sheet)', 14, 14);
   doc.autoTable({
     startY: 20,
     head: [['Booth', 'Village', 'Zone', 'Total Voters', 'Polled 70%', 'Target 38%', 'Green Marked', 'Shortfall', 'Status']],
@@ -492,7 +492,7 @@ async function exportGreenSheetPDF() {
   const doc = new jsPDF();
   doc.setFontSize(14);
   doc.setTextColor(11, 93, 46);
-  doc.text('INLD One Portal — Green Mark Sheet', 14, 14);
+  doc.text('MY INLD — Green Mark Sheet', 14, 14);
   doc.autoTable({
     startY: 22,
     head: [['Booth', 'Village', 'Zone', 'Total Voters', 'Green Marked', '% Marked']],
