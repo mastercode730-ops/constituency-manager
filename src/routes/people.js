@@ -5,9 +5,28 @@ const pdfParse = require('pdf-parse');
 const QRCode = require('qrcode');
 const { pool, uid, logAudit } = require('../db');
 const { requireAuth, requirePermission, applyAreaScope, isRecordInUserScope } = require('../middleware/auth');
+const { parsePeopleExcelBuffer } = require('../excel-people-parser');
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 40 * 1024 * 1024 } });
+
+// Strict Admin-only guard for Workers & Office Bearers Excel upload
+function requireAdminOnly(req, res, next) {
+  if (!req.user || req.user.role_key !== 'admin') {
+    return res.status(403).json({ error: 'Only Admin (State HQ) can upload Workers & Office Bearers Excel files.' });
+  }
+  next();
+}
+
+// Temporary in-memory cache for parsed Excel previews (15-min TTL)
+const PENDING_EXCEL_IMPORTS = new Map();
+function storePendingExcel(previewId, payload) {
+  const now = Date.now();
+  for (const [k, v] of PENDING_EXCEL_IMPORTS.entries()) {
+    if (now - v.createdAt > 15 * 60 * 1000) PENDING_EXCEL_IMPORTS.delete(k);
+  }
+  PENDING_EXCEL_IMPORTS.set(previewId, { ...payload, createdAt: now });
+}
 
 /* ============================= US-5.2: DUPLICATE MOBILE CHECK ============================= */
 router.get('/people/check-mobile', requireAuth, async (req, res) => {
@@ -557,44 +576,15 @@ router.post('/people/import-pdf-parse', requireAuth, requirePermission('import_m
   }
 });
 
-// US-6.2: Excel preview for People import
-router.post('/people/import-excel-preview', requireAuth, requirePermission('import_manage'), upload.single('file'), async (req, res) => {
+// US-6.2: Admin-only Excel Preview for Workers & Office Bearers (supports INLD Haryana MAIN DATA & English templates)
+router.post('/people/import-excel-preview', requireAuth, requireAdminOnly, upload.single('file'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'Excel file is required' });
-    const wb = XLSX.read(req.file.buffer, { type: 'buffer' });
-    const ws = wb.Sheets[wb.SheetNames[0]];
-    const raw = XLSX.utils.sheet_to_json(ws, { defval: '' });
-    if (!raw.length) return res.status(400).json({ error: 'No rows found' });
-
-    const norm = k => String(k).toLowerCase().replace(/[^a-z0-9]/g, '');
-    const keyMap = {};
-    Object.keys(raw[0]).forEach(k => { keyMap[norm(k)] = k; });
-    const find = (...c) => c.map(x => keyMap[x]).find(x => x !== undefined) || null;
-
-    const kName = find('name', 'fullname', 'karyakartaname', 'workername');
-    const kFather = find('fathersname', 'fathername', 'husbandname');
-    const kDob = find('dob', 'dateofbirth');
-    const kMob = find('mobile', 'mobileno', 'mobilenumber');
-    const kWa = find('whatsapp', 'whatsappno', 'whatsappnumber');
-    const kGen = find('gender', 'sex');
-    const kLevel = find('levelofpost', 'level', 'postlevel');
-    const kPost = find('post', 'designation');
-    const kCell = find('cell');
-    const kDist = find('district', 'zila');
-    const kConst = find('constituency', 'halka', 'vidhansabha');
-    const kZone = find('zone');
-    const kVil = find('village');
-    const kBooth = find('booth', 'boothno', 'boothnumber');
-    const kCat = find('category');
-    const kCaste = find('caste');
-    const kEmail = find('email', 'emailid');
-    const kAddr = find('address');
-    const kCity = find('city');
-    const kPin = find('pincode', 'pin');
+    const requestedSheet = String(req.body?.sheetName || req.query?.sheetName || '').trim();
 
     const [dists, consts, zones, vils, booths, posts, cells, cats, castes, existingMobs] = await Promise.all([
       pool.query(`SELECT id, name FROM districts`),
-      pool.query(`SELECT id, district_id, name FROM constituencies`),
+      pool.query(`SELECT id, district_id, ac_no, name FROM constituencies`),
       pool.query(`SELECT id, constituency_id, name FROM zones`),
       pool.query(`SELECT id, constituency_id, zone_id, name FROM villages`),
       pool.query(`SELECT id, constituency_id, village_id, zone_id, booth_no FROM booths`),
@@ -602,82 +592,357 @@ router.post('/people/import-excel-preview', requireAuth, requirePermission('impo
       pool.query(`SELECT id, name FROM master_cells`),
       pool.query(`SELECT id, name FROM master_categories`),
       pool.query(`SELECT id, category_id, name FROM master_castes`),
-      pool.query(`SELECT mobile FROM people WHERE mobile IS NOT NULL AND mobile <> '' AND is_deleted = FALSE`)
+      pool.query(`SELECT id, mobile FROM people WHERE mobile IS NOT NULL AND mobile <> '' AND is_deleted = FALSE`)
     ]);
 
-    const usedMobs = new Set(existingMobs.rows.map(r => r.mobile));
-    const fileMobs = new Set();
-    const goodRows = [];
-    const errorRows = [];
+    const existingMobileMap = new Map();
+    for (const row of existingMobs.rows) {
+      existingMobileMap.set(row.mobile, row.id);
+    }
 
-    raw.forEach((r, idx) => {
-      const rowNum = idx + 2;
-      const name = kName ? String(r[kName] || '').trim() : '';
-      const father_name = kFather ? String(r[kFather] || '').trim() : '';
-      const mobile = kMob ? String(r[kMob] || '').replace(/\D/g, '').slice(-10) : '';
-      const whatsapp = kWa ? String(r[kWa] || '').replace(/\D/g, '').slice(-10) : mobile;
-      const gender = kGen ? String(r[kGen] || 'Male').trim() : 'Male';
-      const distName = kDist ? String(r[kDist] || '').trim() : '';
-      const constName = kConst ? String(r[kConst] || '').trim() : '';
-      const zoneName = kZone ? String(r[kZone] || '').trim() : '';
-      const vilName = kVil ? String(r[kVil] || '').trim() : '';
-      const boothNo = kBooth ? parseInt(r[kBooth]) || null : null;
-      const postLevel = kLevel ? String(r[kLevel] || '').trim() : '';
-      const postName = kPost ? String(r[kPost] || '').trim() : '';
-      const cellName = kCell ? String(r[kCell] || '').trim() : '';
-      const catName = kCat ? String(r[kCat] || '').trim() : '';
-      const casteName = kCaste ? String(r[kCaste] || '').trim() : '';
+    const parsed = parsePeopleExcelBuffer(req.file.buffer, {
+      districts: dists.rows,
+      constituencies: consts.rows,
+      zones: zones.rows,
+      villages: vils.rows,
+      booths: booths.rows,
+      posts: posts.rows,
+      cells: cells.rows,
+      categories: cats.rows,
+      castes: castes.rows,
+      existingMobileMap
+    }, { sheetName: requestedSheet });
 
-      const dObj = dists.rows.find(d => d.name.toLowerCase() === distName.toLowerCase());
-      const cObj = consts.rows.find(c => c.name.toLowerCase() === constName.toLowerCase());
-      const zObj = (cObj && zoneName) ? zones.rows.find(z => z.constituency_id === cObj.id && z.name.toLowerCase() === zoneName.toLowerCase()) : null;
-      const vObj = (cObj && vilName) ? vils.rows.find(v => v.constituency_id === cObj.id && v.name.toLowerCase() === vilName.toLowerCase()) : null;
-      const bObj = (cObj && boothNo) ? booths.rows.find(b => b.constituency_id === cObj.id && b.booth_no === boothNo) : null;
-      const pObj = postName ? posts.rows.find(p => p.name.toLowerCase() === postName.toLowerCase() && (!postLevel || p.level.toLowerCase() === postLevel.toLowerCase())) : null;
-      const clObj = cellName ? cells.rows.find(c => c.name.toLowerCase() === cellName.toLowerCase()) : null;
-      const catObj = catName ? cats.rows.find(c => c.name.toLowerCase() === catName.toLowerCase()) : null;
-      const csObj = (catObj && casteName) ? castes.rows.find(c => c.category_id === catObj.id && c.name.toLowerCase() === casteName.toLowerCase()) : null;
-
-      const reasons = [];
-      if (!name) reasons.push('Name missing');
-      if (!/^[6-9]\d{9}$/.test(mobile)) reasons.push('Invalid 10-digit mobile');
-      if (mobile && (usedMobs.has(mobile) || fileMobs.has(mobile))) reasons.push('Duplicate mobile already exists');
-      if (mobile) fileMobs.add(mobile);
-      if (!cObj && !dObj) reasons.push(`Unknown area (${distName}/${constName})`);
-
-      const obj = {
-        rowNum, name, father_name, mobile, whatsapp, gender,
-        dob: kDob && r[kDob] ? String(r[kDob]).slice(0, 10) : null,
-        district_id: dObj?.id || cObj?.district_id || null,
-        district_name: dObj?.name || distName,
-        constituency_id: cObj?.id || null,
-        constituency_name: cObj?.name || constName,
-        zone_id: zObj?.id || bObj?.zone_id || vObj?.zone_id || null,
-        village_id: vObj?.id || bObj?.village_id || null,
-        booth_id: bObj?.id || null,
-        post_id: pObj?.id || null,
-        post_level: pObj?.level || postLevel,
-        post_name: pObj?.name || '',
-        post_rank: pObj?.rank || 999,
-        cell_id: clObj?.id || null,
-        cell_name: clObj?.name || '',
-        category_id: catObj?.id || null,
-        category_name: catObj?.name || catName,
-        caste_id: csObj?.id || null,
-        caste_name: csObj?.name || casteName,
-        email: kEmail ? String(r[kEmail] || '').trim() : '',
-        address: kAddr ? String(r[kAddr] || '').trim() : `${vilName} ${constName} ${distName}`.trim(),
-        city: kCity ? String(r[kCity] || '').trim() : '',
-        pincode: kPin ? String(r[kPin] || '').trim() : ''
-      };
-
-      if (reasons.length) errorRows.push({ ...obj, reason: reasons.join('; ') });
-      else goodRows.push(obj);
+    const previewId = uid('xls');
+    storePendingExcel(previewId, {
+      userId: req.user.id,
+      fileName: req.file.originalname,
+      buffer: req.file.buffer,
+      selectedSheet: parsed.selectedSheet,
+      readyRows: parsed.readyRows,
+      duplicateDbRows: parsed.duplicateDbRows,
+      duplicateFileRows: parsed.duplicateFileRows,
+      errorRows: parsed.errorRows,
+      newCellsToCreate: parsed.newCellsToCreate
     });
 
-    res.json({ fileName: req.file.originalname, total: raw.length, goodCount: goodRows.length, errorCount: errorRows.length, goodRows, errorRows });
+    res.json({
+      previewId,
+      fileName: req.file.originalname,
+      sheets: parsed.sheets,
+      selectedSheet: parsed.selectedSheet,
+      total: parsed.totalRows,
+      goodCount: parsed.readyCount,
+      officeBearersCount: parsed.officeBearersCount,
+      workersCount: parsed.workersCount,
+      duplicateDbCount: parsed.duplicateDbCount,
+      duplicateFileCount: parsed.duplicateFileCount,
+      missingMobileCount: parsed.missingMobileCount,
+      invalidMobileCount: parsed.invalidMobileCount,
+      errorCount: parsed.errorCount,
+      newCellsToCreate: parsed.newCellsToCreate,
+      districtBreakdown: parsed.districtBreakdown,
+      cellBreakdown: parsed.cellBreakdown,
+      sampleRows: parsed.readyRows.slice(0, 30),
+      duplicateSamples: [...parsed.duplicateDbRows.slice(0, 25), ...parsed.duplicateFileRows.slice(0, 25)],
+      errorRows: parsed.errorRows.slice(0, 50)
+    });
   } catch (err) {
+    console.error('Excel preview error:', err);
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Re-parse an already-uploaded workbook with a different sheet tab
+router.post('/people/import-excel-sheet', requireAuth, requireAdminOnly, async (req, res) => {
+  try {
+    const { previewId, sheetName } = req.body || {};
+    const pending = PENDING_EXCEL_IMPORTS.get(previewId);
+    if (!pending || pending.userId !== req.user.id) {
+      return res.status(404).json({ error: 'Preview session expired. Please upload the Excel file again.' });
+    }
+
+    const [dists, consts, zones, vils, booths, posts, cells, cats, castes, existingMobs] = await Promise.all([
+      pool.query(`SELECT id, name FROM districts`),
+      pool.query(`SELECT id, district_id, ac_no, name FROM constituencies`),
+      pool.query(`SELECT id, constituency_id, name FROM zones`),
+      pool.query(`SELECT id, constituency_id, zone_id, name FROM villages`),
+      pool.query(`SELECT id, constituency_id, village_id, zone_id, booth_no FROM booths`),
+      pool.query(`SELECT id, level, name, rank FROM master_posts`),
+      pool.query(`SELECT id, name FROM master_cells`),
+      pool.query(`SELECT id, name FROM master_categories`),
+      pool.query(`SELECT id, category_id, name FROM master_castes`),
+      pool.query(`SELECT id, mobile FROM people WHERE mobile IS NOT NULL AND mobile <> '' AND is_deleted = FALSE`)
+    ]);
+    const existingMobileMap = new Map(existingMobs.rows.map(r => [r.mobile, r.id]));
+
+    const parsed = parsePeopleExcelBuffer(pending.buffer, {
+      districts: dists.rows,
+      constituencies: consts.rows,
+      zones: zones.rows,
+      villages: vils.rows,
+      booths: booths.rows,
+      posts: posts.rows,
+      cells: cells.rows,
+      categories: cats.rows,
+      castes: castes.rows,
+      existingMobileMap
+    }, { sheetName });
+
+    storePendingExcel(previewId, {
+      ...pending,
+      selectedSheet: parsed.selectedSheet,
+      readyRows: parsed.readyRows,
+      duplicateDbRows: parsed.duplicateDbRows,
+      duplicateFileRows: parsed.duplicateFileRows,
+      errorRows: parsed.errorRows,
+      newCellsToCreate: parsed.newCellsToCreate
+    });
+
+    res.json({
+      previewId,
+      fileName: pending.fileName,
+      sheets: parsed.sheets,
+      selectedSheet: parsed.selectedSheet,
+      total: parsed.totalRows,
+      goodCount: parsed.readyCount,
+      officeBearersCount: parsed.officeBearersCount,
+      workersCount: parsed.workersCount,
+      duplicateDbCount: parsed.duplicateDbCount,
+      duplicateFileCount: parsed.duplicateFileCount,
+      missingMobileCount: parsed.missingMobileCount,
+      invalidMobileCount: parsed.invalidMobileCount,
+      errorCount: parsed.errorCount,
+      newCellsToCreate: parsed.newCellsToCreate,
+      districtBreakdown: parsed.districtBreakdown,
+      cellBreakdown: parsed.cellBreakdown,
+      sampleRows: parsed.readyRows.slice(0, 30),
+      duplicateSamples: [...parsed.duplicateDbRows.slice(0, 25), ...parsed.duplicateFileRows.slice(0, 25)],
+      errorRows: parsed.errorRows.slice(0, 50)
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Commit cached Admin Excel preview into PostgreSQL in fast batches
+router.post('/people/import-excel-commit', requireAuth, requireAdminOnly, async (req, res) => {
+  const { previewId, duplicateMode = 'skip' } = req.body || {};
+  const pending = PENDING_EXCEL_IMPORTS.get(previewId);
+  if (!pending || pending.userId !== req.user.id) {
+    return res.status(404).json({ error: 'Preview session expired. Please upload the Excel file again.' });
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const stRes = await client.query(`SELECT id FROM states ORDER BY id ASC LIMIT 1`);
+    const stateId = stRes.rows[0]?.id || 1;
+    const batchId = uid('imp');
+
+    // Auto-create any new Party Cells found in the Excel (e.g. General Cell, Social Media Cell, Purvanchal Cell)
+    const createdCells = [];
+    for (const cName of (pending.newCellsToCreate || [])) {
+      const ins = await client.query(
+        `INSERT INTO master_cells (name) VALUES ($1) ON CONFLICT (name) DO NOTHING RETURNING id, name`,
+        [cName]
+      );
+      if (ins.rows.length) createdCells.push(ins.rows[0].name);
+    }
+    const allCellsRes = await client.query(`SELECT id, name FROM master_cells`);
+    const cellIdByName = new Map(allCellsRes.rows.map(c => [c.name.toLowerCase(), c.id]));
+
+    const totalInput = pending.readyRows.length + pending.duplicateDbRows.length + pending.duplicateFileRows.length + pending.errorRows.length;
+    await client.query(
+      `INSERT INTO import_batches (id, import_type, file_name, uploaded_by_id, uploaded_by_name, total_rows, saved_rows, failed_rows, status, summary)
+       VALUES ($1,'people_excel',$2,$3,$4,$5,0,0,'processing',$6)`,
+      [
+        batchId,
+        `${pending.fileName} (${pending.selectedSheet})`,
+        req.user.id,
+        req.user.name,
+        totalInput,
+        JSON.stringify({ sheet: pending.selectedSheet, duplicateMode })
+      ]
+    );
+
+    const codePrefix = `INLD-XLS-${Date.now().toString(36).toUpperCase().slice(-4)}`;
+    let inserted = 0;
+    let updated = 0;
+    let failed = pending.errorRows.length + pending.duplicateFileRows.length;
+
+    // Fast multi-row batched INSERT (200 rows per query)
+    const BATCH_SIZE = 200;
+    const rows = pending.readyRows;
+    for (let start = 0; start < rows.length; start += BATCH_SIZE) {
+      const chunk = rows.slice(start, start + BATCH_SIZE);
+      const values = [];
+      const placeholders = [];
+
+      chunk.forEach((r, idx) => {
+        const seq = start + idx + 1;
+        const resolvedCellId = r.cell_id || (r.cell_name ? (cellIdByName.get(r.cell_name.toLowerCase()) || null) : null);
+        const base = values.length;
+        const cols = [
+          uid('per'),
+          `${codePrefix}-${seq}`,
+          r.person_type,
+          stateId,
+          r.district_id || null,
+          r.constituency_id || null,
+          r.zone_id || null,
+          r.village_id || null,
+          r.booth_id || null,
+          r.name,
+          r.father_name || '',
+          r.dob || null,
+          r.mobile || null,
+          r.whatsapp || '',
+          r.gender || 'Male',
+          r.post_level || '',
+          r.post_id || null,
+          r.post_name || '',
+          r.post_name_hi || '',
+          r.post_rank || 999,
+          resolvedCellId,
+          r.cell_name || '',
+          r.category_id || null,
+          r.category_name || '',
+          r.caste_id || null,
+          r.caste_name || '',
+          r.email || '',
+          r.address || '',
+          r.city || '',
+          r.pincode || '',
+          r.party_zone || '',
+          r.urban_rural || '',
+          r.occupation || '',
+          r.remarks || '',
+          batchId,
+          req.user.id,
+          req.user.name
+        ];
+        values.push(...cols);
+        const ph = cols.map((_, j) => `$${base + j + 1}`).join(',');
+        placeholders.push(`(${ph})`);
+      });
+
+      const insRes = await client.query(
+        `INSERT INTO people (
+          id, member_code, person_type, state_id, district_id, constituency_id, zone_id, village_id, booth_id,
+          name, father_name, dob, mobile, whatsapp, gender,
+          post_level, post_id, post_name, post_name_hi, post_rank,
+          cell_id, cell_name, category_id, category_name, caste_id, caste_name,
+          email, address, city, pincode, party_zone, urban_rural, occupation, remarks,
+          import_batch_id, created_by_id, created_by_name
+        ) VALUES ${placeholders.join(',')}
+        ON CONFLICT DO NOTHING`,
+        values
+      );
+      inserted += insRes.rowCount;
+      failed += (chunk.length - insRes.rowCount);
+    }
+
+    // Optional: update existing DB records when Admin selects duplicateMode = 'update'
+    if (duplicateMode === 'update' && pending.duplicateDbRows.length) {
+      for (const r of pending.duplicateDbRows) {
+        const resolvedCellId = r.cell_id || (r.cell_name ? (cellIdByName.get(r.cell_name.toLowerCase()) || null) : null);
+        const upRes = await client.query(
+          `UPDATE people SET
+             person_type = $1,
+             district_id = COALESCE($2, district_id),
+             constituency_id = COALESCE($3, constituency_id),
+             name = COALESCE(NULLIF($4,''), name),
+             father_name = COALESCE(NULLIF($5,''), father_name),
+             post_level = COALESCE(NULLIF($6,''), post_level),
+             post_id = COALESCE($7, post_id),
+             post_name = COALESCE(NULLIF($8,''), post_name),
+             post_name_hi = COALESCE(NULLIF($9,''), post_name_hi),
+             post_rank = CASE WHEN $8 <> '' THEN $10 ELSE post_rank END,
+             cell_id = COALESCE($11, cell_id),
+             cell_name = COALESCE(NULLIF($12,''), cell_name),
+             caste_name = COALESCE(NULLIF($13,''), caste_name),
+             address = COALESCE(NULLIF($14,''), address),
+             party_zone = COALESCE(NULLIF($15,''), party_zone),
+             urban_rural = COALESCE(NULLIF($16,''), urban_rural),
+             occupation = COALESCE(NULLIF($17,''), occupation),
+             updated_at = NOW()
+           WHERE id = $18 AND is_deleted = FALSE`,
+          [
+            r.person_type,
+            r.district_id || null,
+            r.constituency_id || null,
+            r.name,
+            r.father_name || '',
+            r.post_level || '',
+            r.post_id || null,
+            r.post_name || '',
+            r.post_name_hi || '',
+            r.post_rank || 999,
+            resolvedCellId,
+            r.cell_name || '',
+            r.caste_name || '',
+            r.address || '',
+            r.party_zone || '',
+            r.urban_rural || '',
+            r.occupation || '',
+            r.existingId
+          ]
+        );
+        if (upRes.rowCount) updated++;
+      }
+    } else {
+      failed += pending.duplicateDbRows.length;
+    }
+
+    await client.query(
+      `UPDATE import_batches SET saved_rows = $1, failed_rows = $2, status = 'completed', progress_pct = 100,
+       summary = $3 WHERE id = $4`,
+      [
+        inserted + updated,
+        failed,
+        JSON.stringify({
+          sheet: pending.selectedSheet,
+          duplicateMode,
+          inserted,
+          updated,
+          skippedDuplicates: duplicateMode === 'skip' ? pending.duplicateDbRows.length + pending.duplicateFileRows.length : pending.duplicateFileRows.length,
+          newCellsCreated: createdCells
+        }),
+        batchId
+      ]
+    );
+
+    await client.query('COMMIT');
+    PENDING_EXCEL_IMPORTS.delete(previewId);
+
+    await logAudit({
+      user: req.user,
+      action: 'IMPORT_PEOPLE',
+      module: 'import',
+      recordId: batchId,
+      summary: `Admin Excel import "${pending.fileName}" (${pending.selectedSheet}): ${inserted} inserted, ${updated} updated, ${failed} skipped/errors`,
+      req
+    });
+
+    res.json({
+      ok: true,
+      batchId,
+      fileName: pending.fileName,
+      sheet: pending.selectedSheet,
+      inserted,
+      updated,
+      skippedDuplicates: duplicateMode === 'skip' ? (pending.duplicateDbRows.length + pending.duplicateFileRows.length) : pending.duplicateFileRows.length,
+      errorCount: pending.errorRows.length,
+      newCellsCreated: createdCells
+    });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('Excel commit error:', err);
     res.status(500).json({ error: err.message });
+  } finally {
+    client.release();
   }
 });
 

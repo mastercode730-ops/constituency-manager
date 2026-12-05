@@ -157,6 +157,7 @@ PANEL_RENDERERS.workers = async function (el) {
         <button class="btn sm outline" onclick="exportPeopleExcel(UNIFIED_PEOPLE_MODE)">⇩ Excel</button>
         <button class="btn sm outline" onclick="exportPeoplePDF(UNIFIED_PEOPLE_MODE)">⇩ PDF</button>
       ` : ''}
+      ${CURRENT_USER?.role_key === 'admin' ? `<button class="btn sm outline" style="border-color:var(--primary);color:var(--primary-dark);font-weight:600;" onclick="openAdminPeopleExcelUploadModal()">⇪ Upload Excel</button>` : ''}
       ${hasPerm('people_add') ? `<button class="btn sm gold" onclick="openPersonFormModal()">＋ Add Worker / OB</button>` : ''}
     </div>
   </div>
@@ -167,9 +168,9 @@ PANEL_RENDERERS.workers = async function (el) {
         <div class="person-card" onclick="openPersonDetailModal('${p.id}')">
           ${p.photo ? `<img class="avatar" src="${p.photo}">` : `<div class="avatar">${p.person_type === 'office_bearer' ? '★' : '☺'}</div>`}
           <div style="min-width:0; flex:1;">
-            <span class="badge ${p.person_type === 'office_bearer' ? 'gold' : 'green'}" style="margin-bottom:4px;">${p.post_name ? `${esc(p.post_level || '')}: ${esc(p.post_name)}` : 'Worker'}</span>
+            <span class="badge ${p.person_type === 'office_bearer' ? 'gold' : 'green'}" style="margin-bottom:4px;">${p.post_name ? `${p.post_level ? esc(p.post_level) + ': ' : ''}${esc(p.post_name)}` : 'Worker'}</span>
             <div style="font-weight:700; font-size:14.5px; color:var(--primary-dark);">${esc(p.name)}</div>
-            <div class="hint" style="margin:2px 0;">${esc(p.constituency_name || p.district_name || 'Haryana')}${p.booth_no ? ' · Booth ' + p.booth_no : ''}</div>
+            <div class="hint" style="margin:2px 0;">${esc(p.constituency_name || p.district_name || p.party_zone || 'Haryana')}${p.booth_no ? ' · Booth ' + p.booth_no : (p.district_name && p.constituency_name ? ' · ' + esc(p.district_name) : '')}</div>
             <div style="font-size:12px; font-weight:600; margin-top:4px;">📞 ${esc(p.mobile || '—')}</div>
             ${p.cell_name ? `<span class="badge green" style="margin-top:4px;">${esc(p.cell_name)}</span>` : ''}
           </div>
@@ -181,8 +182,8 @@ PANEL_RENDERERS.workers = async function (el) {
     <div class="table-wrap">
       <table>
         <thead><tr>
-          <th>Photo</th><th>Name</th><th>Father's Name</th><th>Age/Gen</th><th>Category</th><th>Mobile</th>
-          <th>Village</th><th>Booth</th><th>Zone</th><th>Post / Role</th><th></th>
+          <th>Photo</th><th>Name</th><th>Father's Name</th><th>District / Halka</th><th>Cell / Caste</th><th>Mobile</th>
+          <th>Village / Booth</th><th>Zone</th><th>Post / Role</th><th></th>
         </tr></thead>
         <tbody>
           ${LAST_PEOPLE_ROWS.map(p => `
@@ -190,13 +191,22 @@ PANEL_RENDERERS.workers = async function (el) {
               <td>${p.photo ? `<img class="photo-thumb" src="${p.photo}">` : `<div class="photo-thumb" style="display:flex;align-items:center;justify-content:center;color:#9eb3a5;">☺</div>`}</td>
               <td><b>${esc(p.name)}</b><div class="hint" style="margin:0">${esc(p.member_code || '')}</div></td>
               <td>${esc(p.father_name || '—')}</td>
-              <td>${p.age || '—'} / ${esc(p.gender || '—')}</td>
-              <td>${p.category_name ? `<span class="badge gray">${esc(p.category_name)}</span>` : '—'}</td>
+              <td>
+                <div><b>${esc(p.district_name || 'State / HQ')}</b></div>
+                <div class="hint" style="margin:0">${esc(p.constituency_name || '—')}</div>
+              </td>
+              <td>
+                ${p.cell_name ? `<span class="badge green">${esc(p.cell_name)}</span>` : '—'}
+                ${p.caste_name || p.category_name ? `<div class="hint" style="margin:2px 0 0">${esc(p.caste_name || p.category_name)}</div>` : ''}
+              </td>
               <td>${esc(p.mobile || '—')}</td>
-              <td>${esc(p.village_name || '—')}</td>
-              <td><b>${p.booth_no || '—'}</b></td>
-              <td>${esc(p.zone_name || '—')}</td>
-              <td>${p.post_name ? `<span class="badge gold">${esc(p.post_level)}: ${esc(p.post_name)}</span>` : '<span class="badge green">Worker</span>'}</td>
+              <td>${esc(p.village_name || '—')}${p.booth_no ? ` · <b>B-${p.booth_no}</b>` : ''}</td>
+              <td>${esc(p.zone_name || p.party_zone || '—')}</td>
+              <td>
+                ${p.post_name
+                  ? `<span class="badge gold">${p.post_level ? esc(p.post_level) + ': ' : ''}${esc(p.post_name)}</span>${p.post_name_hi && p.post_name_hi !== p.post_name ? `<div class="hint" style="margin:2px 0 0">${esc(p.post_name_hi)}</div>` : ''}`
+                  : '<span class="badge green">Worker</span>'}
+              </td>
               <td style="text-align:right; white-space:nowrap;" onclick="event.stopPropagation()">
                 ${hasPerm('idcards_generate') ? `<button class="icon-btn" title="ID Card" onclick="openSingleIdCard('${p.id}')">▭</button>` : ''}
                 ${hasPerm('people_edit') ? `<button class="icon-btn" title="Edit" onclick="openPersonFormModal('${p.id}')">✎</button>` : ''}
@@ -204,7 +214,7 @@ PANEL_RENDERERS.workers = async function (el) {
                 ${hasPerm('people_delete') && !p.is_deleted ? `<button class="icon-btn" title="Soft Delete" onclick="openSoftDeletePersonModal('${p.id}')">🗑</button>` : ''}
               </td>
             </tr>
-          `).join('') || '<tr><td colspan="11" class="empty">No matching workers or office bearers found.</td></tr>'}
+          `).join('') || '<tr><td colspan="10" class="empty">No matching workers or office bearers found.</td></tr>'}
         </tbody>
       </table>
     </div>
@@ -527,9 +537,12 @@ async function openPersonDetailModal(id) {
             <div>Category / Caste: <b>${esc(p.category_name || '—')} / ${esc(p.caste_name || '—')}</b></div>
             <div>District: <b>${esc(p.district_name || '—')}</b></div>
             <div>Constituency: <b>${esc(p.constituency_name || '—')}</b></div>
-            <div>Zone / Village: <b>${esc(p.zone_name || '—')} / ${esc(p.village_name || '—')}</b></div>
+            <div>Zone / Village: <b>${esc(p.zone_name || p.party_zone || '—')} / ${esc(p.village_name || '—')}</b></div>
             <div>Booth: <b>${p.booth_no || '—'}</b></div>
             <div>Cell: <b>${esc(p.cell_name || '—')}</b></div>
+            ${p.post_name_hi ? `<div>Post (Hindi): <b>${esc(p.post_name_hi)}</b></div>` : ''}
+            ${p.urban_rural ? `<div>Urban / Rural: <b>${esc(p.urban_rural)}</b></div>` : ''}
+            ${p.occupation ? `<div>Occupation: <b>${esc(p.occupation)}</b></div>` : ''}
             <div>DPDP Consent: <span class="badge ${p.consent_status === 'collected' ? 'green' : 'amber'}">${p.consent_status === 'collected' ? 'Collected' : 'To be collected'}</span></div>
           </div>
           <div class="hint" style="margin-top:8px;">Address: ${esc(p.address || '—')} ${esc(p.city || '')} ${esc(p.pincode || '')}</div>
@@ -742,3 +755,204 @@ PANEL_RENDERERS.idcards = async function (el) {
   </div>
   `;
 };
+
+
+/* ============================= ADMIN-ONLY EXCEL UPLOAD FOR WORKERS & OFFICE BEARERS ============================= */
+function downloadInldMainDataTemplate() {
+  const aoa = [
+    ['क्र', 'ज़ोन', 'जिला', 'विधानसभा / हल्का', 'शहरी/ग्रामीण', 'इकाई', 'सेल', 'पद (English)', 'पद (हिंदी)', 'नाम', 'पिता/पति', 'फोन', 'जाति', 'व्यवसाय', 'पता'],
+    [1, 'Hisar Zone', 'Fatehabad', '40-Fatehabad', '', 'Assembly', 'Kisan Cell', 'Assembly President', 'हल्का प्रधान', 'रमेश कुमार', 'राम सिंह', '9812345601', 'जाट', 'कृषि', 'फतेहाबाद']
+  ];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'CLEAN MAIN DATA');
+  XLSX.writeFile(wb, 'INLD_Haryana_Main_Data_Template.xlsx');
+}
+
+function openAdminPeopleExcelUploadModal(existingPreview = null) {
+  if (!CURRENT_USER || CURRENT_USER.role_key !== 'admin') {
+    showToast('Only Admin (State HQ) can upload Workers & Office Bearers Excel files.');
+    return;
+  }
+  window._adminExcelPreview = existingPreview || null;
+
+  openModal(`
+    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap; margin-bottom:8px;">
+      <div>
+        <h3 style="margin:0;">⇪ Upload Workers &amp; Office Bearers Excel (Admin Only)</h3>
+        <p class="hint" style="margin:4px 0 0;">Supports the official <b>INLD Haryana - MAIN DATA</b> Hindi/English format (15 columns: ज़ोन, जिला, विधानसभा/हल्का, इकाई, सेल, पद, नाम, पिता/पति, फोन, जाति, व्यवसाय, पता) as well as standard English sheets.</p>
+      </div>
+      <button class="btn sm outline" onclick="downloadInldMainDataTemplate()">⇩ Sample Format</button>
+    </div>
+
+    <div style="background:var(--primary-soft); border:1px dashed var(--primary); border-radius:10px; padding:12px 14px; margin-bottom:12px;">
+      <label style="display:block; font-weight:700; font-size:12.5px; color:var(--primary-dark); margin-bottom:6px;">Select Excel File (.xlsx / .xls / .csv)</label>
+      <input type="file" id="adminPeopleExcelInput" accept=".xlsx,.xls,.csv" onchange="handleAdminPeopleExcelFile(event)">
+      <div class="hint" style="margin:6px 0 0;">Rows with a Post (English or Hindi) are saved as <b>Office Bearers</b>; rows without a Post are saved as <b>Workers</b>. Saved imports can also be safely undone from <b>Settings → Import Center</b>.</div>
+    </div>
+
+    <div id="adminExcelPreviewBody"></div>
+
+    <div class="actions">
+      <button class="btn outline" onclick="closeModal()">Close</button>
+    </div>
+  `, true);
+
+  if (existingPreview) {
+    renderAdminExcelPreview(existingPreview);
+  }
+}
+
+async function handleAdminPeopleExcelFile(evt) {
+  const file = evt.target.files[0];
+  if (!file) return;
+  const box = document.getElementById('adminExcelPreviewBody');
+  box.innerHTML = `<div class="card" style="text-align:center; padding:18px;"><b>Reading &amp; mapping "${esc(file.name)}"…</b><div class="hint">Matching Haryana districts, 90 constituencies, cells, posts &amp; checking duplicate mobiles.</div></div>`;
+
+  const fd = new FormData();
+  fd.append('file', file);
+  try {
+    const res = await api('/api/people/import-excel-preview', { method: 'POST', body: fd });
+    window._adminExcelPreview = res;
+    renderAdminExcelPreview(res);
+  } catch (err) {
+    box.innerHTML = `<div class="err-msg" style="padding:10px; background:#fef2f2; border-radius:8px;">${esc(err.message)}</div>`;
+    showToast(err.message);
+  }
+}
+
+async function switchAdminExcelSheet(sheetName) {
+  const cur = window._adminExcelPreview;
+  if (!cur || !cur.previewId) return;
+  const box = document.getElementById('adminExcelPreviewBody');
+  box.innerHTML = `<div class="card" style="text-align:center; padding:18px;"><b>Switching to sheet "${esc(sheetName)}"…</b></div>`;
+  try {
+    const res = await api('/api/people/import-excel-sheet', {
+      method: 'POST',
+      body: JSON.stringify({ previewId: cur.previewId, sheetName })
+    });
+    window._adminExcelPreview = res;
+    renderAdminExcelPreview(res);
+  } catch (err) {
+    box.innerHTML = `<div class="err-msg" style="padding:10px; background:#fef2f2; border-radius:8px;">${esc(err.message)}</div>`;
+    showToast(err.message);
+  }
+}
+
+function renderAdminExcelPreview(res) {
+  const box = document.getElementById('adminExcelPreviewBody');
+  if (!box) return;
+
+  const sheetOptions = (res.sheets || []).map(s =>
+    `<option value="${esc(s)}" ${s === res.selectedSheet ? 'selected' : ''}>${esc(s)}</option>`
+  ).join('');
+
+  const dupTotal = (res.duplicateDbCount || 0) + (res.duplicateFileCount || 0);
+
+  box.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <span style="font-size:12.5px; font-weight:700;">Active Sheet:</span>
+        <select style="width:auto; min-width:190px; padding:5px 8px;" onchange="switchAdminExcelSheet(this.value)">${sheetOptions}</select>
+        <span class="badge gray">${fmt(res.total)} rows read</span>
+      </div>
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <span style="font-size:12px; font-weight:600;">If mobile exists in DB:</span>
+        <select id="adminExcelDupMode" style="width:auto; padding:5px 8px;">
+          <option value="skip" selected>Skip duplicates (Recommended)</option>
+          <option value="update">Update existing DB records</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="grid cols-4" style="margin-bottom:12px;">
+      <div class="kpi"><div class="n" style="color:var(--primary)">${fmt(res.goodCount)}</div><div class="l">Ready to Insert</div></div>
+      <div class="kpi"><div class="n" style="color:#b45309">${fmt(res.officeBearersCount)}</div><div class="l">Office Bearers</div></div>
+      <div class="kpi"><div class="n" style="color:#15803d">${fmt(res.workersCount)}</div><div class="l">Workers</div></div>
+      <div class="kpi"><div class="n" style="color:${dupTotal ? '#b45309' : 'var(--ink-soft)'}">${fmt(dupTotal)}</div><div class="l">Duplicates (DB: ${fmt(res.duplicateDbCount)}, File: ${fmt(res.duplicateFileCount)})</div></div>
+    </div>
+
+    ${res.missingMobileCount || res.invalidMobileCount || (res.newCellsToCreate && res.newCellsToCreate.length) ? `
+      <div class="dpdp-notice" style="margin-bottom:10px; font-size:12px;">
+        ${res.missingMobileCount ? `• <b>${fmt(res.missingMobileCount)}</b> rows have no phone number (will still be saved cleanly). ` : ''}
+        ${res.invalidMobileCount ? `• <b>${fmt(res.invalidMobileCount)}</b> rows have non-standard phone text (saved in remarks). ` : ''}
+        ${res.newCellsToCreate && res.newCellsToCreate.length ? `• New Party Cells will be auto-added to Master Settings: <b>${res.newCellsToCreate.map(esc).join(', ')}</b>.` : ''}
+      </div>` : ''}
+
+    ${res.districtBreakdown && res.districtBreakdown.length ? `
+      <div style="margin-bottom:10px;">
+        <div style="font-size:11.5px; font-weight:700; color:var(--ink-soft); margin-bottom:5px; text-transform:uppercase;">Top Districts Detected</div>
+        <div style="display:flex; flex-wrap:wrap; gap:5px;">
+          ${res.districtBreakdown.map(d => `<span class="badge gray">${esc(d.name)}: <b>${fmt(d.count)}</b></span>`).join('')}
+        </div>
+      </div>` : ''}
+
+    <div style="font-size:12px; font-weight:700; margin-bottom:6px;">Preview of Mapped Records (first ${res.sampleRows.length} of ${fmt(res.goodCount)})</div>
+    <div class="table-wrap" style="max-height:230px; overflow-y:auto; margin-bottom:12px; border:1px solid var(--line); border-radius:8px;">
+      <table>
+        <thead><tr>
+          <th>Row</th><th>Type</th><th>Name</th><th>Father/Husband</th><th>District / Halka</th><th>Cell</th><th>Post (En / Hi)</th><th>Mobile</th><th>Caste</th>
+        </tr></thead>
+        <tbody>
+          ${res.sampleRows.map(r => `
+            <tr>
+              <td>${r.rowNum}</td>
+              <td><span class="badge ${r.person_type === 'office_bearer' ? 'gold' : 'green'}">${r.person_type === 'office_bearer' ? 'OB' : 'Worker'}</span></td>
+              <td><b>${esc(r.name)}</b></td>
+              <td>${esc(r.father_name || '—')}</td>
+              <td>${esc(r.district_name || 'State / HQ')}${r.constituency_name ? `<div class="hint" style="margin:0">${esc(r.constituency_name)}</div>` : ''}</td>
+              <td>${esc(r.cell_name || '—')}</td>
+              <td>${esc(r.post_name || '—')}${r.post_name_hi && r.post_name_hi !== r.post_name ? `<div class="hint" style="margin:0">${esc(r.post_name_hi)}</div>` : ''}</td>
+              <td>${esc(r.mobile || '—')}</td>
+              <td>${esc(r.caste_name || '—')}</td>
+            </tr>
+          `).join('') || '<tr><td colspan="9" class="empty">No new rows ready to insert.</td></tr>'}
+        </tbody>
+      </table>
+    </div>
+
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        ${res.duplicateSamples && res.duplicateSamples.length ? `<button class="btn sm outline" onclick="downloadErrorRows(window._adminExcelPreview.duplicateSamples, 'Duplicate_Rows_Sample.xlsx')">⇩ Sample Duplicates</button>` : ''}
+        ${res.errorRows && res.errorRows.length ? `<button class="btn sm outline" onclick="downloadErrorRows(window._adminExcelPreview.errorRows, 'Import_Errors.xlsx')">⇩ Error Rows (${res.errorCount})</button>` : ''}
+      </div>
+      <div id="adminExcelCommitAction">
+        ${(res.goodCount > 0 || res.duplicateDbCount > 0) ? `
+          <button class="btn gold" id="btnCommitAdminExcel" onclick="commitAdminExcelImport()">✓ Confirm &amp; Save ${fmt(res.goodCount)} Records to Database</button>
+        ` : '<span class="hint">Nothing new to save.</span>'}
+      </div>
+    </div>
+  `;
+}
+
+async function commitAdminExcelImport(overrideDupMode = null, redirectTab = 'workers') {
+  const cur = window._adminExcelPreview;
+  if (!cur || !cur.previewId) {
+    showToast('Please upload an Excel file first.');
+    return;
+  }
+  const dupSel = document.getElementById('adminExcelDupMode');
+  const duplicateMode = overrideDupMode || (dupSel ? dupSel.value : 'skip');
+  const btn = document.getElementById('btnCommitAdminExcel');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Saving to database… please wait';
+  }
+
+  try {
+    const res = await api('/api/people/import-excel-commit', {
+      method: 'POST',
+      body: JSON.stringify({ previewId: cur.previewId, duplicateMode })
+    });
+    window._adminExcelPreview = null;
+    closeModal();
+    showToast(`Import complete! Inserted ${fmt(res.inserted)}${res.updated ? `, Updated ${fmt(res.updated)}` : ''}, Skipped ${fmt(res.skippedDuplicates)} duplicates.`);
+    await enterPortal();
+    switchTab(redirectTab);
+  } catch (err) {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = `✓ Confirm & Save ${fmt(cur.goodCount)} Records to Database`;
+    }
+    showToast(err.message);
+  }
+}

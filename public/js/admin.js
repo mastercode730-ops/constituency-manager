@@ -856,17 +856,21 @@ async function handlePdfImportParse(evt) {
 async function handlePeopleExcelPreview(evt) {
   const file = evt.target.files[0]; if (!file) return;
   const fd = new FormData(); fd.append('file', file);
+  document.getElementById('excelPeopleReviewBox').innerHTML = '<div class="hint">Analyzing Excel file…</div>';
   try {
     const res = await api('/api/people/import-excel-preview', { method: 'POST', body: fd });
-    window._exPeople = res;
+    window._adminExcelPreview = res;
     document.getElementById('excelPeopleReviewBox').innerHTML = `
-      <div class="hint">Valid: <b style="color:var(--primary)">${res.goodCount}</b> · Errors: <b style="color:var(--red)">${res.errorCount}</b></div>
-      <div style="display:flex; gap:8px; margin-top:8px;">
-        ${res.errorCount ? `<button class="btn sm outline" onclick="downloadErrorRows(window._exPeople.errorRows, 'People_Import_Errors.xlsx')">⇩ Download Errors</button>` : ''}
-        ${res.goodCount ? `<button class="btn sm" onclick="saveReviewedImport('people_excel', window._exPeople.fileName, window._exPeople.goodRows)">✓ Save ${res.goodCount} Valid Records</button>` : ''}
+      <div class="hint">Sheet: <b>${esc(res.selectedSheet)}</b> · Ready: <b style="color:var(--primary)">${fmt(res.goodCount)}</b> (OB: ${fmt(res.officeBearersCount)}, Workers: ${fmt(res.workersCount)}) · Duplicates: <b>${fmt(res.duplicateDbCount + res.duplicateFileCount)}</b> · Errors: <b style="color:var(--red)">${fmt(res.errorCount)}</b></div>
+      <div style="display:flex; gap:8px; margin-top:8px; flex-wrap:wrap;">
+        <button class="btn sm outline" onclick="openAdminPeopleExcelUploadModal(window._adminExcelPreview)">🔍 Open Full Preview</button>
+        ${res.goodCount ? `<button class="btn sm" onclick="commitAdminExcelImport('skip', 'imports')">✓ Save ${fmt(res.goodCount)} Records</button>` : ''}
       </div>
     `;
-  } catch (err) { showToast(err.message); }
+  } catch (err) {
+    document.getElementById('excelPeopleReviewBox').innerHTML = `<div class="err-msg">${esc(err.message)}</div>`;
+    showToast(err.message);
+  }
 }
 
 async function saveReviewedImport(importType, fileName, rows) {

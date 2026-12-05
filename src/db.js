@@ -260,6 +260,10 @@ async function initSchema() {
     CREATE INDEX IF NOT EXISTS idx_people_filters ON people(person_type, gender, category_name, cell_id, is_deleted);
     CREATE INDEX IF NOT EXISTS idx_people_post ON people(post_id, post_rank);
     CREATE INDEX IF NOT EXISTS idx_people_batch ON people(import_batch_id);
+    ALTER TABLE people ADD COLUMN IF NOT EXISTS party_zone TEXT DEFAULT '';
+    ALTER TABLE people ADD COLUMN IF NOT EXISTS urban_rural TEXT DEFAULT '';
+    ALTER TABLE people ADD COLUMN IF NOT EXISTS post_name_hi TEXT DEFAULT '';
+    ALTER TABLE people ADD COLUMN IF NOT EXISTS occupation TEXT DEFAULT '';
 
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
