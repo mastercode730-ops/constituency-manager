@@ -390,6 +390,24 @@ async function initSchema() {
     );
     CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_audit_action ON audit_logs(action, module);
+
+    -- Enforce 3-level Login Hierarchy: State, District, Constituency only (no logins below Constituency)
+    INSERT INTO roles (key, label, scope, permissions, is_system)
+    VALUES (
+      'state_admin',
+      'State Level Admin',
+      'state',
+      '{"area_view":true,"area_manage":true,"zones_manage":true,"people_view":true,"people_add":true,"people_edit":true,"people_delete":true,"people_move":true,"export_data":true,"idcards_generate":true,"voters_view":true,"voters_upload":true,"voters_edit":true,"target_sheet_view":true,"green_mark":true,"green_unmark":true,"campaign_create":true,"campaign_view":true,"campaign_done":true,"maps_view":true,"maps_manage":true}'::jsonb,
+      TRUE
+    ) ON CONFLICT (key) DO NOTHING;
+
+    DELETE FROM sessions WHERE user_id IN (
+      SELECT u.id FROM users u JOIN roles r ON r.key = u.role_key
+      WHERE r.scope NOT IN ('state', 'district', 'constituency')
+    );
+    UPDATE users SET status = 'inactive'
+    WHERE role_key IN (SELECT key FROM roles WHERE scope NOT IN ('state', 'district', 'constituency'))
+      AND status = 'active';
   `);
 }
 

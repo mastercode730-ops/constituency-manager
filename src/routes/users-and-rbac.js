@@ -2,7 +2,7 @@ const express = require('express');
 const multer = require('multer');
 const XLSX = require('xlsx');
 const { pool, uid, hashPassword, generateTempPassword, logAudit } = require('../db');
-const { requireAuth, requirePermission } = require('../middleware/auth');
+const { requireAuth, requirePermission, ALLOWED_LOGIN_SCOPES } = require('../middleware/auth');
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
@@ -10,22 +10,30 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 
 /* ============================= ROLES & PERMISSION MATRIX (US-4.5) ============================= */
 router.get('/roles', requireAuth, requirePermission('rbac_manage'), async (req, res) => {
   try {
-    const r = await pool.query(`SELECT * FROM roles ORDER BY is_system DESC, key ASC`);
+    const r = await pool.query(
+      `SELECT * FROM roles
+       WHERE scope IN ('state', 'district', 'constituency')
+       ORDER BY CASE scope WHEN 'state' THEN 1 WHEN 'district' THEN 2 WHEN 'constituency' THEN 3 ELSE 4 END, is_system DESC, key ASC`
+    );
     res.json({ roles: r.rows });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// US-4.5 AC5: Admin can add a new role (e.g. Lok Sabha Admin) without code changes
+// US-4.5 AC5: Admin can add a new role (restricted to State, District, or Constituency scope)
 router.post('/roles', requireAuth, requirePermission('rbac_manage'), async (req, res) => {
   try {
     const { key, label, scope, permissions } = req.body || {};
     const cleanKey = String(key || '').toLowerCase().replace(/[^a-z0-9_]/g, '_');
+    const cleanScope = String(scope || 'constituency').toLowerCase();
     if (!cleanKey || !label) return res.status(400).json({ error: 'Role key and label are required' });
+    if (!ALLOWED_LOGIN_SCOPES.has(cleanScope)) {
+      return res.status(400).json({ error: 'Login roles are permitted only at State, District, or Constituency levels. No login access is allowed below Constituency level.' });
+    }
     const r = await pool.query(
       `INSERT INTO roles (key, label, scope, permissions, is_system) VALUES ($1,$2,$3,$4::jsonb,FALSE) RETURNING *`,
-      [cleanKey, label.trim(), scope || 'constituency', JSON.stringify(permissions || {})]
+      [cleanKey, label.trim(), cleanScope, JSON.stringify(permissions || {})]
     );
     await logAudit({ user: req.user, action: 'CREATE_ROLE', module: 'rbac', recordId: cleanKey, summary: `Added custom role ${label}`, newValue: r.rows[0], req });
     res.json({ role: r.rows[0] });
@@ -62,7 +70,7 @@ router.put('/roles/:key', requireAuth, requirePermission('rbac_manage'), async (
 router.get('/users', requireAuth, requirePermission('users_manage'), async (req, res) => {
   try {
     const { role_key, district_id, constituency_id, status, never_logged_in, q } = req.query;
-    const conds = [`u.status <> 'deleted'`];
+    const conds = [`u.status <> 'deleted'`, `r.scope IN ('state', 'district', 'constituency')`];
     const params = [];
 
     if (role_key) { params.push(role_key); conds.push(`u.role_key = $${params.length}`); }
@@ -109,7 +117,12 @@ router.post('/users', requireAuth, requirePermission('users_manage'), async (req
     } = req.body || {};
 
     if (!role_key || !name) return res.status(400).json({ error: 'Role and name are required' });
-    if (role_key === 'admin') return res.status(400).json({ error: 'Only one top Admin role exists; additional top Admin accounts cannot be created from UI.' });
+    if (role_key === 'admin') return res.status(400).json({ error: 'Only one top Admin role exists; use State Level Admin for additional State-level logins.' });
+
+    const roleCheck = await pool.query(`SELECT key, label, scope FROM roles WHERE key = $1`, [role_key]);
+    if (!roleCheck.rows.length || !ALLOWED_LOGIN_SCOPES.has(roleCheck.rows[0].scope)) {
+      return res.status(400).json({ error: 'Login access is allowed only at State, District, and Constituency levels. Logins below Constituency level are not permitted.' });
+    }
 
     const cleanMobile = String(mobile || '').replace(/\D/g, '');
     if (!/^[6-9]\d{9}$/.test(cleanMobile)) {
@@ -337,27 +350,22 @@ router.post('/users/bulk-preview', requireAuth, requirePermission('users_manage'
 
     const mapRole = (r) => {
       const s = String(r || '').toLowerCase().trim();
+      if (s.includes('state')) return 'state_admin';
       if (s.includes('district')) return 'district_admin';
       if (s.includes('constituency') || s.includes('halka')) return 'constituency_admin';
-      if (s.includes('zone')) return 'zone_admin';
-      if (s.includes('booth')) return 'booth_admin';
-      if (s.includes('cell')) return 'cell_admin';
       return '';
     };
 
     raw.forEach((r, idx) => {
       const rowNum = idx + 2;
-      const roleKey = mapRole(kRole ? r[kRole] : 'Booth Admin');
+      const roleKey = mapRole(kRole ? r[kRole] : '');
       const distName = kDist ? String(r[kDist] || '').trim() : '';
       const constName = kConst ? String(r[kConst] || '').trim() : '';
-      const zoneName = kZone ? String(r[kZone] || '').trim() : '';
-      const boothNo = kBooth ? parseInt(r[kBooth]) || null : null;
-      const cellName = kCell ? String(r[kCell] || '').trim() : '';
       const name = kName ? String(r[kName] || '').trim() : '';
       const mobile = kMob ? String(r[kMob] || '').replace(/\D/g, '').slice(-10) : '';
 
       const reasons = [];
-      if (!roleKey) reasons.push('Invalid role');
+      if (!roleKey) reasons.push('Only State, District, or Constituency roles are allowed (no logins below Constituency)');
       if (!name) reasons.push('Name missing');
       if (!/^[6-9]\d{9}$/.test(mobile)) reasons.push('Invalid 10-digit mobile');
       if (mobile && (usedMobiles.has(mobile) || fileMobiles.has(mobile))) reasons.push('Mobile already used');
@@ -365,18 +373,12 @@ router.post('/users/bulk-preview', requireAuth, requirePermission('users_manage'
 
       const dObj = distName ? distMap.get(distName.toLowerCase()) : null;
       const cObj = constName ? constMap.get(constName.toLowerCase()) : null;
-      const zObj = (cObj && zoneName) ? zonesRes.rows.find(z => z.constituency_id === cObj.id && z.name.toLowerCase() === zoneName.toLowerCase()) : null;
-      const bObj = (cObj && boothNo) ? boothsRes.rows.find(b => b.constituency_id === cObj.id && b.booth_no === boothNo) : null;
-      const clObj = cellName ? cellMap.get(cellName.toLowerCase()) : null;
+      const zObj = null;
+      const bObj = null;
+      const clObj = null;
 
       if (roleKey === 'district_admin' && !dObj) reasons.push(`District '${distName}' not found`);
       if (roleKey === 'constituency_admin' && !cObj) reasons.push(`Constituency '${constName}' not found`);
-      if (roleKey === 'zone_admin' && !zObj) reasons.push(`Zone '${zoneName}' not found`);
-      if (roleKey === 'booth_admin') {
-        if (!bObj) reasons.push(`Booth ${boothNo} not found in ${constName}`);
-        else if (activeBoothAdmins.has(bObj.id)) reasons.push(`Booth ${boothNo} already has an active Booth Admin`);
-      }
-      if (roleKey === 'cell_admin' && !clObj) reasons.push(`Cell '${cellName}' not found`);
 
       const suggestedUsername = roleKey === 'booth_admin' && cObj && boothNo
         ? `${cObj.name.toLowerCase().replace(/[^a-z0-9]/g, '')}_b${String(boothNo).padStart(3, '0')}`

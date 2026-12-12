@@ -29,7 +29,8 @@ function buildPeopleQuery(overrideType = null, all = false) {
   if (pType && pType !== 'both') qs.set('person_type', pType);
   if (f.post_level) qs.set('post_level', f.post_level);
   if (f.post_ids) qs.set('post_ids', f.post_ids);
-  if (f.cell_ids) qs.set('cell_ids', f.cell_ids);
+  const effCell = AREA_CTX.cell_id || f.cell_ids;
+  if (effCell) qs.set('cell_ids', effCell);
   if (f.gender) qs.set('gender', f.gender);
   if (f.category_names) qs.set('category_names', f.category_names);
   if (f.caste_names) qs.set('caste_names', f.caste_names);
@@ -956,3 +957,118 @@ async function commitAdminExcelImport(overrideDupMode = null, redirectTab = 'wor
     showToast(err.message);
   }
 }
+
+
+/* ============================= CELL-WISE 3-LEVEL DESIGNATION VIEW =============================
+ * Displays ONLY 3 levels of office bearers across all cells:
+ *   1. State Level: State President & his office bearers
+ *   2. District Level: District President & his office bearers
+ *   3. Halka / Constituency Level: Halka/Constituency President & his office bearers
+ * Strictly filtered by Role-Based Data Visibility (State / District / Constituency).
+ */
+let CELL_VIEW_STATE = { levelTab: 'ALL', q: '' };
+
+function renderCellBearerCard(p, isFeaturedPresident = false) {
+  const areaLine = p.canonical_level === 'State'
+    ? (p.district_name ? `Haryana · ${p.district_name}` : 'Haryana State')
+    : p.canonical_level === 'District'
+      ? (p.district_name || 'District')
+      : `${p.constituency_name || 'Constituency'}${p.district_name ? ' · ' + p.district_name : ''}`;
+
+  return `
+    <div class="person-card" onclick="openPersonDetailModal('${p.id}')" style="${isFeaturedPresident ? 'border:2px solid var(--primary); background:linear-gradient(135deg,#f0fdf4,#ffffff);' : ''}">
+      ${p.photo ? `<img class="avatar" src="${p.photo}">` : `<div class="avatar" style="${isFeaturedPresident ? 'background:var(--primary);color:#fff;' : ''}">★</div>`}
+      <div style="min-width:0; flex:1;">
+        <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-bottom:4px;">
+          <span class="badge ${isFeaturedPresident ? 'green' : 'gold'}">${esc(p.post_name || p.post_name_hi)}</span>
+          ${p.cell_name ? `<span class="badge gray">${esc(p.cell_name)}</span>` : ''}
+        </div>
+        <div style="font-weight:700; font-size:14.5px; color:var(--primary-dark);">${esc(p.name)}</div>
+        ${p.post_name_hi && p.post_name_hi !== p.post_name ? `<div class="hint" style="margin:1px 0; color:var(--primary); font-weight:600;">${esc(p.post_name_hi)}</div>` : ''}
+        <div class="hint" style="margin:2px 0;">${esc(areaLine)}</div>
+        <div style="font-size:12px; font-weight:600; margin-top:4px;">📞 ${esc(p.mobile || '—')}</div>
+      </div>
+    </div>
+  `;
+}
+
+function renderCellLevelBlock(title, subtitle, bucket, badgeColor) {
+  const pres = bucket.presidents || [];
+  const bearers = bucket.officeBearers || [];
+  return `
+    <div class="card" style="margin-bottom:14px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; padding-bottom:10px; border-bottom:1px solid var(--line); margin-bottom:12px;">
+        <div>
+          <h3 style="margin:0; font-size:16px; color:var(--primary-dark);">${title} <span class="badge ${badgeColor}">${fmt(bucket.total)}</span></h3>
+          <div class="hint" style="margin:2px 0 0;">${subtitle}</div>
+        </div>
+        <div class="hint" style="margin:0;">Presidents: <b>${fmt(pres.length)}</b> · Office Bearers: <b>${fmt(bearers.length)}</b></div>
+      </div>
+
+      ${bucket.total === 0 ? `<div class="empty" style="padding:18px;">No ${title.toLowerCase()} office bearers found for this selection.</div>` : `
+        ${pres.length ? `
+          <div style="font-size:11.5px; font-weight:700; color:var(--primary); text-transform:uppercase; letter-spacing:.05em; margin-bottom:8px;">President</div>
+          <div class="photo-card-grid" style="margin-bottom:${bearers.length ? '14px' : '0'};">
+            ${pres.map(p => renderCellBearerCard(p, true)).join('')}
+          </div>
+        ` : ''}
+        ${bearers.length ? `
+          <div style="font-size:11.5px; font-weight:700; color:var(--ink-soft); text-transform:uppercase; letter-spacing:.05em; margin-bottom:8px;">Office Bearers (${fmt(bearers.length)})</div>
+          <div class="photo-card-grid">
+            ${bearers.slice(0, 120).map(p => renderCellBearerCard(p, false)).join('')}
+          </div>
+          ${bearers.length > 120 ? `<div class="hint" style="margin-top:10px; text-align:center;">Showing first 120 of ${fmt(bearers.length)} office bearers. Use District / Constituency selector at top or search to narrow results.</div>` : ''}
+        ` : ''}
+      `}
+    </div>
+  `;
+}
+
+PANEL_RENDERERS.cell_view = async function (el) {
+  const qs = new URLSearchParams();
+  if (AREA_CTX.cell_id) qs.set('cell_id', AREA_CTX.cell_id);
+  if (AREA_CTX.district_id) qs.set('district_id', AREA_CTX.district_id);
+  if (AREA_CTX.constituency_id) qs.set('constituency_id', AREA_CTX.constituency_id);
+  if (CELL_VIEW_STATE.q) qs.set('q', CELL_VIEW_STATE.q);
+
+  const res = await api(`/api/people/cell-view?${qs.toString()}`);
+  const allowed = res.allowedLevels || ['State', 'District', 'Halka'];
+  if (CELL_VIEW_STATE.levelTab !== 'ALL' && !allowed.includes(CELL_VIEW_STATE.levelTab)) {
+    CELL_VIEW_STATE.levelTab = 'ALL';
+  }
+
+  const activeCells = (BOOT.master.cells || []).filter(c => !c.is_hidden);
+  const selectedCellObj = AREA_CTX.cell_id ? activeCells.find(c => String(c.id) === String(AREA_CTX.cell_id)) : null;
+  const scopeLabel = res.scope === 'state'
+    ? 'State Level Access (State · District · Halka)'
+    : res.scope === 'district'
+      ? `District Level Access (${CURRENT_USER.district_name || 'District'} · District & Halka)`
+      : `Constituency Level Access (${CURRENT_USER.constituency_name || 'Constituency'} · Halka Only)`;
+
+  el.innerHTML = `
+    <div class="section-head">
+      <div>
+        <h2>${selectedCellObj ? esc(selectedCellObj.name) : 'All Party Cells'} — Office Bearers <span class="badge green">${fmt(res.total)}</span></h2>
+        <p>Standard 3-Level Designation Structure (State, District &amp; Halka/Constituency President &amp; Office Bearers only) · <b>${esc(scopeLabel)}</b></p>
+      </div>
+      <div class="head-actions">
+        <input type="text" placeholder="Search name / post / mobile…" value="${esc(CELL_VIEW_STATE.q)}" style="width:210px;" onchange="CELL_VIEW_STATE.q=this.value; switchTab('cell_view');">
+        ${CELL_VIEW_STATE.q ? `<button class="btn sm outline" onclick="CELL_VIEW_STATE.q=''; switchTab('cell_view');">Clear</button>` : ''}
+      </div>
+    </div>
+
+    <div class="tabbar" style="margin-bottom:14px;">
+      <button class="${CELL_VIEW_STATE.levelTab === 'ALL' ? 'active' : ''}" onclick="CELL_VIEW_STATE.levelTab='ALL'; switchTab('cell_view');">All Permitted Levels (${fmt(res.total)})</button>
+      ${allowed.includes('State') ? `<button class="${CELL_VIEW_STATE.levelTab === 'State' ? 'active' : ''}" onclick="CELL_VIEW_STATE.levelTab='State'; switchTab('cell_view');">State Level (${fmt(res.levels.State.total)})</button>` : ''}
+      ${allowed.includes('District') ? `<button class="${CELL_VIEW_STATE.levelTab === 'District' ? 'active' : ''}" onclick="CELL_VIEW_STATE.levelTab='District'; switchTab('cell_view');">District Level (${fmt(res.levels.District.total)})</button>` : ''}
+      ${allowed.includes('Halka') ? `<button class="${CELL_VIEW_STATE.levelTab === 'Halka' ? 'active' : ''}" onclick="CELL_VIEW_STATE.levelTab='Halka'; switchTab('cell_view');">Halka / Constituency Level (${fmt(res.levels.Halka.total)})</button>` : ''}
+    </div>
+
+    ${(CELL_VIEW_STATE.levelTab === 'ALL' || CELL_VIEW_STATE.levelTab === 'State') && allowed.includes('State')
+      ? renderCellLevelBlock('1. State Level', 'State President and State Office Bearers', res.levels.State, 'green') : ''}
+    ${(CELL_VIEW_STATE.levelTab === 'ALL' || CELL_VIEW_STATE.levelTab === 'District') && allowed.includes('District')
+      ? renderCellLevelBlock('2. District Level', 'District President and District Office Bearers', res.levels.District, 'gold') : ''}
+    ${(CELL_VIEW_STATE.levelTab === 'ALL' || CELL_VIEW_STATE.levelTab === 'Halka') && allowed.includes('Halka')
+      ? renderCellLevelBlock('3. Halka / Constituency Level', 'Halka / Constituency President and Office Bearers', res.levels.Halka, 'amber') : ''}
+  `;
+};

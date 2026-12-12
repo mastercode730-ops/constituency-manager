@@ -662,3 +662,174 @@ async function deleteCampaignTask(taskId) {
   await api(`/api/campaign/${taskId}`, { method: 'DELETE' });
   switchTab('campaign');
 }
+
+
+/* ============================= INLD CAMPAIGN MANAGEMENT SYSTEM (DAILY TASK & MESSAGE PORTAL) ============================= */
+let CMS_RUN_TOKEN = 0;
+
+PANEL_RENDERERS.campaign_system = async function (el) {
+  CMS_RUN_TOKEN++;
+  const D = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long' }).toUpperCase();
+  const STEPS = [
+    ['8:00 AM', 'Generate'],
+    ['8:30 AM', 'Distribute'],
+    ['12:00 PM', 'Reminder'],
+    ['5:00 PM', 'Collect'],
+    ['6:00 PM', 'Verify'],
+    ['8:00 PM', 'Report']
+  ];
+
+  el.innerHTML = `
+  <div class="cms-shell">
+    <div class="section-head" style="margin-bottom:12px;">
+      <div>
+        <h2>INLD Campaign Management System</h2>
+        <p style="letter-spacing:.05em; font-weight:600;">DAILY TASK &amp; MESSAGE PORTAL · ${esc(D)}</p>
+      </div>
+    </div>
+
+    <button id="cmsGoBtn" class="cms-run-btn" onclick="runCampaignSystemCycle()">▶ Run Today’s Cycle</button>
+
+    <div class="card" style="margin-top:12px;">
+      <div class="cms-steps" id="cmsSteps">
+        ${STEPS.map((s, i) => `<div class="cms-st" id="cmsStep${i}"><b>${s[0]}</b>${s[1]}</div>`).join('')}
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:12px;">
+      <h3 style="margin:0 0 10px; font-size:13px; color:var(--ink-soft); text-transform:uppercase; letter-spacing:.05em;">Live Dashboard</h3>
+      <div class="cms-stats">
+        <div><span id="cmsA">0</span>Assigned</div>
+        <div><span id="cmsC" style="color:var(--primary)">0</span>Completed</div>
+        <div><span id="cmsP" style="color:#b45309">0</span>In progress</div>
+        <div><span id="cmsN" style="color:#c2410c">0</span>Not submitted</div>
+      </div>
+      <div class="cms-bar"><i id="cmsBar"></i></div>
+    </div>
+
+    <div class="card" style="margin-top:12px;">
+      <h3 style="margin:0 0 6px; font-size:13px; color:var(--ink-soft); text-transform:uppercase; letter-spacing:.05em;">WhatsApp</h3>
+      <div id="cmsChat" style="color:var(--ink-soft); font-size:13px;">Press the button to start.</div>
+    </div>
+
+    <div class="card" style="margin-top:12px;">
+      <h3 style="margin:0 0 8px; font-size:13px; color:var(--ink-soft); text-transform:uppercase; letter-spacing:.05em;">Booth Tasks</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>ID</th><th>Booth</th><th>Done</th><th>Status</th></tr></thead>
+          <tbody id="cmsTb"><tr><td colspan="4" class="empty" style="padding:16px;">No tasks generated yet — click <b>Run Today’s Cycle</b> above.</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card" id="cmsRep" style="display:none; margin-top:12px; border-left:4px solid var(--primary);">
+      <h3 style="margin:0 0 6px; font-size:13px; color:var(--primary-dark); text-transform:uppercase; letter-spacing:.05em;">8:00 PM Management Report</h3>
+      <div id="cmsRt" style="font-size:14px; line-height:1.6;"></div>
+    </div>
+  </div>
+  `;
+};
+
+async function runCampaignSystemCycle() {
+  const myToken = ++CMS_RUN_TOKEN;
+  const D = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long' }).toUpperCase();
+  const booths = [
+    ['KHAN-001', '1 – Khanpur', 339],
+    ['SONI-002', '2 – Sonipat', 280],
+    ['ROHT-003', '3 – Rohtak', 210],
+    ['HISR-004', '4 – Hisar', 305],
+    ['SIRS-005', '5 – Sirsa', 190],
+    ['FATE-006', '6 – Fatehabad', 250],
+    ['JIND-007', '7 – Jind', 175],
+    ['ELLE-008', '8 – Ellenabad', 320]
+  ];
+
+  const byId = id => document.getElementById(id);
+  const alive = () => myToken === CMS_RUN_TOKEN && Boolean(byId('cmsGoBtn'));
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  let T = [];
+
+  const render = () => {
+    if (!alive()) return;
+    byId('cmsTb').innerHTML = T.map(t =>
+      `<tr><td><b>${esc(t.id)}</b></td><td>${esc(t.b)}</td><td>${t.d}/${t.n}</td><td><span class="cms-tag ${t.s}">${t.s}</span></td></tr>`
+    ).join('');
+    const c = T.filter(t => t.s === 'Done').length;
+    const p = T.filter(t => t.s === 'Partial').length;
+    const n = T.filter(t => t.s === 'Missed').length;
+    byId('cmsA').textContent = T.length;
+    byId('cmsC').textContent = c;
+    byId('cmsP').textContent = p;
+    byId('cmsN').textContent = n;
+    byId('cmsBar').style.width = (T.length ? (c / T.length) * 100 : 0) + '%';
+  };
+
+  const setChat = html => { if (alive()) byId('cmsChat').innerHTML = html; };
+  const setStep = idx => {
+    if (!alive()) return;
+    document.querySelectorAll('.cms-st').forEach((e, j) => e.classList.toggle('on', j <= idx));
+  };
+
+  byId('cmsGoBtn').disabled = true;
+  byId('cmsRep').style.display = 'none';
+  T = [];
+  render();
+
+  // Step 1: 8:00 AM Generate
+  setStep(0);
+  T = booths.map(b => ({ id: b[0], b: b[1], n: b[2], d: 0, s: 'Pending' }));
+  render();
+  setChat('Tasks generated for ' + T.length + ' booth coordinators.');
+  await wait(1200);
+  if (!alive()) return;
+
+  // Step 2: 8:30 AM Distribute
+  setStep(1);
+  const t0 = T[0];
+  setChat(`<div class="cms-wa-msg">NEW TASK ASSIGNED – ${D}\nBooth: ${t0.b}\nTask ID: ${t0.id}\nTask: Verify voter field list and update supporter records.\nTarget: ${t0.n} records · Deadline: 6:00 PM\n\nReply:\nTASK ID: ${t0.id}\nCOMPLETED: ___\nPENDING: ___\nPROBLEM: ___</div>`);
+  await wait(2200);
+  if (!alive()) return;
+
+  // Step 3: 12:00 PM Reminder
+  setStep(2);
+  setChat('Midday reminder sent to workers with no progress.');
+  T.forEach(x => { x.d = Math.round(x.n * Math.random() * 0.4); x.s = 'Partial'; });
+  render();
+  await wait(1500);
+  if (!alive()) return;
+
+  // Step 4: 5:00 PM Collect
+  setStep(3);
+  T.forEach(x => {
+    const r = Math.random();
+    if (r < 0.15) { x.s = 'Missed'; x.d = 0; }
+    else if (r < 0.65) { x.d = x.n; x.s = 'Done'; }
+    else { x.d = Math.round(x.n * (0.3 + Math.random() * 0.5)); x.s = 'Partial'; }
+  });
+  render();
+  const sample = T.find(q => q.s === 'Partial') || T[0];
+  setChat(
+    `<div class="cms-wa-msg reply">TASK ID: ${sample.id}\nCOMPLETED: ${sample.d}\nPENDING: ${sample.n - sample.d}\nSTATUS: PARTIAL</div>` +
+    `<div class="cms-wa-msg">Your report has been received.\n${sample.d} completed out of ${sample.n}.\nCompletion: ${((sample.d / sample.n) * 100).toFixed(1)}%\nStatus: PARTIAL. Please submit the remaining work before the deadline.</div>`
+  );
+  await wait(2400);
+  if (!alive()) return;
+
+  // Step 5: 6:00 PM Verify
+  setStep(4);
+  setChat('Supervisor verified submissions. Approved data updated the tracker. Missed tasks escalated to Zone Coordinator.');
+  await wait(1500);
+  if (!alive()) return;
+
+  // Step 6: 8:00 PM Report
+  setStep(5);
+  const doneCnt = T.filter(q => q.s === 'Done').length;
+  const missedCnt = T.filter(q => q.s === 'Missed').length;
+  const tot = T.reduce((s, q) => s + q.n, 0);
+  const dn = T.reduce((s, q) => s + q.d, 0);
+  byId('cmsRt').innerHTML = `Tasks: <b>${T.length}</b> · Completed: <b>${doneCnt}</b> · Partial: <b>${T.length - doneCnt - missedCnt}</b> · Not submitted: <b>${missedCnt}</b><br>Records done: <b>${fmt(dn)}</b> of <b>${fmt(tot)}</b> (<b>${((dn / tot) * 100).toFixed(0)}%</b>)<br>Overdue escalated: <b>${missedCnt}</b>`;
+  byId('cmsRep').style.display = 'block';
+  setChat('Daily report sent to District, Halka and State dashboards.');
+  byId('cmsGoBtn').disabled = false;
+  byId('cmsGoBtn').textContent = '↻ Run Again';
+}

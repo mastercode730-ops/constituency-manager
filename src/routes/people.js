@@ -185,6 +185,117 @@ router.get('/people', requireAuth, requirePermission('people_view'), async (req,
   }
 });
 
+/* ============================= CELL-WISE 3-LEVEL DESIGNATION VIEW =============================
+ * Displays ONLY 3 levels of office bearers across all cells:
+ *   1. State Level (State President & his office bearers)
+ *   2. District Level (District President & his office bearers)
+ *   3. Halka / Constituency Level (Halka/Constituency President & his office bearers)
+ * Strictly scoped by login hierarchy (State -> all 3, District -> District + Halka, Constituency -> Halka).
+ */
+router.get('/people/cell-view', requireAuth, requirePermission('people_view'), async (req, res) => {
+  try {
+    const { cell_id, district_id, constituency_id, q } = req.query;
+    const scope = req.user.role_scope || 'constituency';
+
+    // Determine permitted levels based on 3-level login hierarchy
+    let allowedLevels = ['State', 'District', 'Halka'];
+    if (scope === 'district') allowedLevels = ['District', 'Halka'];
+    else if (scope === 'constituency') allowedLevels = ['Halka'];
+
+    const conds = [
+      `p.is_deleted = FALSE`,
+      `p.person_type = 'office_bearer'`,
+      `COALESCE(NULLIF(TRIM(p.post_name), ''), NULLIF(TRIM(p.post_name_hi), '')) IS NOT NULL`,
+      `LOWER(TRIM(p.post_level)) IN ('state', 'district', 'halka', 'assembly', 'vidhan sabha')`
+    ];
+    const params = [];
+
+    // Strict server-side role scoping
+    if (scope === 'district' && req.user.district_id) {
+      params.push(req.user.district_id);
+      conds.push(`p.district_id = $${params.length}`);
+      conds.push(`LOWER(TRIM(p.post_level)) IN ('district', 'halka', 'assembly', 'vidhan sabha')`);
+    } else if (scope === 'constituency' && req.user.constituency_id) {
+      params.push(req.user.constituency_id);
+      conds.push(`p.constituency_id = $${params.length}`);
+      conds.push(`LOWER(TRIM(p.post_level)) IN ('halka', 'assembly', 'vidhan sabha')`);
+    }
+
+    // Optional top-bar area filters (within permitted scope)
+    if (district_id && scope === 'state') {
+      params.push(Number(district_id));
+      conds.push(`(LOWER(TRIM(p.post_level)) = 'state' OR p.district_id = $${params.length})`);
+    }
+    if (constituency_id && scope !== 'constituency') {
+      params.push(Number(constituency_id));
+      conds.push(`(LOWER(TRIM(p.post_level)) IN ('state', 'district') OR p.constituency_id = $${params.length})`);
+    }
+    if (cell_id) {
+      params.push(Number(cell_id));
+      conds.push(`p.cell_id = $${params.length}`);
+    }
+    if (q && q.trim()) {
+      params.push(`%${q.trim()}%`);
+      conds.push(`(p.name ILIKE $${params.length} OR p.mobile ILIKE $${params.length} OR p.post_name ILIKE $${params.length} OR p.post_name_hi ILIKE $${params.length})`);
+    }
+
+    const r = await pool.query(
+      `SELECT p.id, p.member_code, p.name, p.father_name, p.mobile, p.whatsapp, p.gender, p.photo,
+              p.post_level, p.post_name, p.post_name_hi, p.post_rank,
+              p.cell_id, p.cell_name, p.caste_name, p.category_name, p.address,
+              p.district_id, p.constituency_id, p.party_zone, p.urban_rural,
+              d.name AS district_name, c.name AS constituency_name, c.ac_no
+       FROM people p
+       LEFT JOIN districts d ON d.id = p.district_id
+       LEFT JOIN constituencies c ON c.id = p.constituency_id
+       WHERE ${conds.join(' AND ')}
+       ORDER BY COALESCE(p.post_rank, 999) ASC, p.name ASC
+       LIMIT 10000`,
+      params
+    );
+
+    const isPresident = (rec) => {
+      const en = String(rec.post_name || '').trim();
+      const hi = String(rec.post_name_hi || '').trim();
+      if (/\bpresident\b/i.test(en) && !/\bvice\b/i.test(en) && !/\bdeputy\b/i.test(en)) return true;
+      if (/^(प्रदेश\s+|जिला\s+|हल्का\s+)?(अध्यक्ष|प्रधान)$/.test(hi)) return true;
+      return false;
+    };
+
+    const bucket = () => ({ presidents: [], officeBearers: [], total: 0 });
+    const levels = {
+      State: bucket(),
+      District: bucket(),
+      Halka: bucket()
+    };
+
+    for (const row of r.rows) {
+      const lvlRaw = String(row.post_level || '').trim().toLowerCase();
+      let key = null;
+      if (lvlRaw === 'state') key = 'State';
+      else if (lvlRaw === 'district') key = 'District';
+      else if (lvlRaw === 'halka' || lvlRaw === 'assembly' || lvlRaw === 'vidhan sabha') key = 'Halka';
+      if (!key || !allowedLevels.includes(key)) continue;
+
+      const item = { ...row, canonical_level: key, is_president: isPresident(row) };
+      if (item.is_president) levels[key].presidents.push(item);
+      else levels[key].officeBearers.push(item);
+      levels[key].total++;
+    }
+
+    res.json({
+      cell_id: cell_id ? Number(cell_id) : null,
+      scope,
+      allowedLevels,
+      total: levels.State.total + levels.District.total + levels.Halka.total,
+      levels
+    });
+  } catch (err) {
+    console.error('Cell view error:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Single person record (with strict area check US-4.6 AC2)
 router.get('/people/:id', requireAuth, requirePermission('people_view'), async (req, res) => {
   try {

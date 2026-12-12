@@ -1,6 +1,7 @@
 const { pool } = require('../db');
 
 const IDLE_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes (US-1.3 AC5)
+const ALLOWED_LOGIN_SCOPES = new Set(['state', 'district', 'constituency']);
 
 async function loadUserByToken(token) {
   if (!token) return null;
@@ -43,7 +44,7 @@ async function loadUserByToken(token) {
   );
   if (!uRes.rows.length) return null;
   const user = uRes.rows[0];
-  if (user.status !== 'active') {
+  if (user.status !== 'active' || !ALLOWED_LOGIN_SCOPES.has(user.role_scope)) {
     await pool.query(`DELETE FROM sessions WHERE user_id = $1`, [user.id]);
     return { deactivated: true };
   }
@@ -138,6 +139,7 @@ function isRecordInUserScope(user, rec) {
 }
 
 module.exports = {
+  ALLOWED_LOGIN_SCOPES,
   requireAuth,
   requirePermission,
   requireAdmin,

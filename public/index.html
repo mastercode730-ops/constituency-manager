@@ -56,7 +56,7 @@
         <button type="submit" class="btn" style="width:100%; justify-content:center; margin-top:6px;">Sign In →</button>
         <div class="auth-links">
           <a onclick="toggleForgotView(true)">Forgot password?</a>
-          <span class="hint" style="margin:0;">Invite-only party portal</span>
+          <span class="hint" style="margin:0;">State · District · Constituency Access</span>
         </div>
       </form>
 
@@ -197,6 +197,7 @@
         <button data-tab="drilldown"><span class="icon">◫</span> Area Drill-Down</button>
 
         <div class="grp">Organisation</div>
+        <button data-tab="cell_view" data-perm="people_view"><span class="icon">❖</span> Cell Office Bearers</button>
         <button data-tab="workers" data-perm="people_view"><span class="icon">☺</span> Workers &amp; Office Bearers</button>
         <button data-tab="idcards" data-perm="idcards_generate"><span class="icon">▭</span> ID Cards</button>
 
@@ -211,6 +212,7 @@
         <button data-tab="greensheet" data-perm="target_sheet_view"><span class="icon">✓</span> Green Mark Sheet</button>
 
         <div class="grp" data-group="campaign">Campaign</div>
+        <button data-tab="campaign_system" data-perm="campaign_view"><span class="icon">▶</span> Campaign Management System</button>
         <button data-tab="campaign" data-perm="campaign_view"><span class="icon">◎</span> Target &amp; Campaign</button>
 
         <div class="grp">Reference</div>
@@ -225,7 +227,7 @@
     </aside>
 
     <div id="main">
-      <!-- Area Selector Bar -->
+      <!-- Area & Cell Selector Bar -->
       <div id="topbar">
         <div class="crumb">
           <span class="crumb-pill">Haryana</span>
@@ -235,6 +237,9 @@
           <select id="topConstituency" onchange="onTopConstChange(this.value)"></select>
           <span class="sep">/</span>
           <select id="topZone" onchange="onTopZoneChange(this.value)"></select>
+          <span class="sep">|</span>
+          <span class="crumb-pill" style="background:#fef3c7;color:#92400e;">Cell</span>
+          <select id="topCell" onchange="onTopCellChange(this.value)"></select>
         </div>
         <div class="stats">
           <div class="stat"><div class="n" id="topStatBooths">0</div><div class="l">Booths</div></div>

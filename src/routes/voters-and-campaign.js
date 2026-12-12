@@ -551,14 +551,15 @@ router.delete('/campaign/:id', requireAuth, requirePermission('campaign_create')
 router.get('/dashboard', requireAuth, async (req, res) => {
   try {
     const settings = await getTargetSettings();
-    const { district_id, constituency_id, zone_id } = req.query;
+    const { district_id, constituency_id, zone_id, cell_id } = req.query;
 
-    // Effective area scope
-    const effDistId = req.user.role_key !== 'admin' && req.user.district_id ? req.user.district_id : (district_id ? Number(district_id) : null);
-    const effConstId = req.user.role_key !== 'admin' && req.user.constituency_id ? req.user.constituency_id : (constituency_id ? Number(constituency_id) : null);
-    const effZoneId = req.user.role_key !== 'admin' && req.user.zone_id ? req.user.zone_id : (zone_id ? Number(zone_id) : null);
-    const effBoothId = req.user.role_key !== 'admin' && req.user.booth_id ? req.user.booth_id : null;
-    const effCellId = req.user.role_scope === 'cell' && req.user.cell_id ? req.user.cell_id : null;
+    // Effective area scope (3-level hierarchy: state, district, constituency)
+    const isState = req.user.role_key === 'admin' || req.user.role_scope === 'state';
+    const effDistId = !isState && req.user.district_id ? req.user.district_id : (district_id ? Number(district_id) : null);
+    const effConstId = !isState && req.user.constituency_id ? req.user.constituency_id : (constituency_id ? Number(constituency_id) : null);
+    const effZoneId = !isState && req.user.zone_id ? req.user.zone_id : (zone_id ? Number(zone_id) : null);
+    const effBoothId = !isState && req.user.booth_id ? req.user.booth_id : null;
+    const effCellId = cell_id ? Number(cell_id) : null;
 
     // Booth filter clause
     const bConds = [];

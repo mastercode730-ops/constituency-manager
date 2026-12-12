@@ -12,7 +12,7 @@ router.get('/bootstrap', requireAuth, async (req, res) => {
   try {
     const [settingsRes, rolesRes, postsRes, cellsRes, catsRes, castesRes, statesRes] = await Promise.all([
       pool.query(`SELECT key, value FROM app_settings`),
-      pool.query(`SELECT key, label, scope, permissions, is_system FROM roles ORDER BY is_system DESC, key ASC`),
+      pool.query(`SELECT key, label, scope, permissions, is_system FROM roles WHERE scope IN ('state', 'district', 'constituency') ORDER BY CASE scope WHEN 'state' THEN 1 WHEN 'district' THEN 2 WHEN 'constituency' THEN 3 ELSE 4 END, is_system DESC, key ASC`),
       pool.query(`SELECT * FROM master_posts ORDER BY level ASC, rank ASC, name ASC`),
       pool.query(`SELECT * FROM master_cells ORDER BY name ASC`),
       pool.query(`SELECT * FROM master_categories ORDER BY name ASC`),
@@ -26,7 +26,7 @@ router.get('/bootstrap', requireAuth, async (req, res) => {
     // Area-scoped districts & constituencies
     let distSql = `SELECT * FROM districts`;
     const distParams = [];
-    if (req.user.role_key !== 'admin' && req.user.district_id) {
+    if (req.user.role_scope !== 'state' && req.user.district_id) {
       distParams.push(req.user.district_id);
       distSql += ` WHERE id = $1`;
     }
@@ -35,7 +35,7 @@ router.get('/bootstrap', requireAuth, async (req, res) => {
 
     let constSql = `SELECT c.*, d.name AS district_name FROM constituencies c JOIN districts d ON d.id = c.district_id`;
     const constParams = [];
-    if (req.user.role_key !== 'admin') {
+    if (req.user.role_scope !== 'state') {
       if (req.user.constituency_id) {
         constParams.push(req.user.constituency_id);
         constSql += ` WHERE c.id = $1`;

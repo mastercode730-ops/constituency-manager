@@ -8,7 +8,7 @@ const {
   generateOtp,
   logAudit
 } = require('../db');
-const { requireAuth } = require('../middleware/auth');
+const { requireAuth, ALLOWED_LOGIN_SCOPES } = require('../middleware/auth');
 
 const router = express.Router();
 
@@ -50,6 +50,10 @@ router.post('/login', async (req, res) => {
 
     if (user.status !== 'active') {
       return res.status(403).json({ error: 'Your access has been stopped. Contact Admin.' });
+    }
+
+    if (!ALLOWED_LOGIN_SCOPES.has(user.role_scope)) {
+      return res.status(403).json({ error: 'Login access is restricted to State, District, and Constituency levels only. Logins below Constituency level are disabled.' });
     }
 
     if (user.locked_until && new Date(user.locked_until).getTime() > Date.now()) {

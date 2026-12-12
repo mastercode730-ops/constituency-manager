@@ -9,11 +9,12 @@ let BOOT = {
   areas: { states: [], districts: [], constituencies: [] }
 };
 
-// Active top-bar area scope filter (locked automatically for lower roles)
+// Active top-bar area & cell scope filter (locked automatically for lower roles)
 let AREA_CTX = {
   district_id: '',
   constituency_id: '',
   zone_id: '',
+  cell_id: '',
   zonesList: []
 };
 
@@ -313,10 +314,11 @@ async function enterPortal() {
     grp.style.display = hasVisible ? 'block' : 'none';
   });
 
-  // Pre-fill & lock top-bar area selector per user scope (US-3.4 AC2)
+  // Pre-fill & lock top-bar area selector per user scope (3-level hierarchy: State, District, Constituency)
   AREA_CTX.district_id = CURRENT_USER.district_id ? String(CURRENT_USER.district_id) : '';
   AREA_CTX.constituency_id = CURRENT_USER.constituency_id ? String(CURRENT_USER.constituency_id) : '';
   AREA_CTX.zone_id = CURRENT_USER.zone_id ? String(CURRENT_USER.zone_id) : '';
+  AREA_CTX.cell_id = AREA_CTX.cell_id || '';
 
   // For Admin on initial load, default to Fatehabad if it has booths so dashboard is immediately rich (user can switch to All Haryana anytime!)
   if (CURRENT_USER.role_key === 'admin' && !AREA_CTX.district_id) {
@@ -333,10 +335,12 @@ async function populateTopAreaSelectors() {
   const distSel = document.getElementById('topDistrict');
   const constSel = document.getElementById('topConstituency');
   const zoneSel = document.getElementById('topZone');
+  const cellSel = document.getElementById('topCell');
 
-  const isLockedDist = CURRENT_USER.role_key !== 'admin' && Boolean(CURRENT_USER.district_id);
-  const isLockedConst = CURRENT_USER.role_key !== 'admin' && Boolean(CURRENT_USER.constituency_id);
-  const isLockedZone = CURRENT_USER.role_key !== 'admin' && Boolean(CURRENT_USER.zone_id);
+  const isState = CURRENT_USER.role_key === 'admin' || CURRENT_USER.role_scope === 'state';
+  const isLockedDist = !isState && Boolean(CURRENT_USER.district_id);
+  const isLockedConst = !isState && Boolean(CURRENT_USER.constituency_id);
+  const isLockedZone = !isState && Boolean(CURRENT_USER.zone_id);
 
   distSel.innerHTML = (isLockedDist ? '' : '<option value="">All Districts (22)</option>') +
     BOOT.areas.districts.map(d => `<option value="${d.id}" ${String(d.id) === AREA_CTX.district_id ? 'selected' : ''}>${esc(d.name)}</option>`).join('');
@@ -358,6 +362,12 @@ async function populateTopAreaSelectors() {
   zoneSel.innerHTML = (isLockedZone ? '' : '<option value="">All Zones</option>') +
     AREA_CTX.zonesList.map(z => `<option value="${z.id}" ${String(z.id) === AREA_CTX.zone_id ? 'selected' : ''}>${esc(z.name)}</option>`).join('');
   zoneSel.disabled = isLockedZone;
+
+  if (cellSel) {
+    const activeCells = (BOOT.master.cells || []).filter(c => !c.is_hidden);
+    cellSel.innerHTML = '<option value="">All Cells</option>' +
+      activeCells.map(c => `<option value="${c.id}" ${String(c.id) === String(AREA_CTX.cell_id) ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+  }
 }
 
 async function onTopDistrictChange(val) {
@@ -376,6 +386,15 @@ async function onTopConstChange(val) {
 async function onTopZoneChange(val) {
   AREA_CTX.zone_id = val;
   await switchTab(ACTIVE_TAB);
+}
+async function onTopCellChange(val) {
+  AREA_CTX.cell_id = val;
+  // When user picks a specific Cell from top bar while on Dashboard or Workers, jump directly into 3-Level Cell Office Bearers view
+  if (val && (ACTIVE_TAB === 'workers' || ACTIVE_TAB === 'cell_view')) {
+    await switchTab('cell_view');
+  } else {
+    await switchTab(ACTIVE_TAB);
+  }
 }
 
 /* ============================= NAVIGATION ============================= */
@@ -426,6 +445,7 @@ PANEL_RENDERERS.dashboard = async function (el) {
   if (AREA_CTX.district_id) qs.set('district_id', AREA_CTX.district_id);
   if (AREA_CTX.constituency_id) qs.set('constituency_id', AREA_CTX.constituency_id);
   if (AREA_CTX.zone_id) qs.set('zone_id', AREA_CTX.zone_id);
+  if (AREA_CTX.cell_id) qs.set('cell_id', AREA_CTX.cell_id);
 
   const data = await api(`/api/dashboard?${qs.toString()}`);
   const c = data.counts;
@@ -447,6 +467,7 @@ PANEL_RENDERERS.dashboard = async function (el) {
       <p>Digital Organisation &amp; Management System · ${CURRENT_USER.role_label} · Fixed target: ${data.settings.turnoutPct}% Poll · ${data.settings.targetPct}% of Total</p>
     </div>
     <div class="head-actions">
+      ${AREA_CTX.cell_id && hasPerm('people_view') ? `<button class="btn sm gold" onclick="switchTab('cell_view')">❖ View Cell 3-Level Bearers →</button>` : ''}
       ${hasPerm('voters_view') ? `<button class="btn sm" onclick="switchTab('voters')">☰ Voter Marking →</button>` : ''}
       ${hasPerm('people_add') ? `<button class="btn sm gold" onclick="openPersonFormModal()">＋ Add Worker / OB</button>` : ''}
     </div>

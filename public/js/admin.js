@@ -406,12 +406,14 @@ async function renderUsersList(box) {
 }
 
 async function openCreateLoginModal() {
+  const allowedRoles = BOOT.roles.filter(r => r.key !== 'admin' && ['state', 'district', 'constituency'].includes(r.scope));
   openModal(`
-    <h3>Create New Login (US-4.1)</h3>
+    <h3>Create New Login (3-Level Hierarchy)</h3>
+    <p class="hint" style="margin-top:-6px; margin-bottom:10px;">Login access is provided at 3 levels only: <b>State Level</b>, <b>District Level</b>, and <b>Constituency Level</b>. No login access is permitted below Constituency level.</p>
     <div class="row">
       <div class="field"><label>Role *</label>
         <select id="clRole" onchange="clRoleChanged(this.value)">
-          ${BOOT.roles.filter(r => r.key !== 'admin').map(r => `<option value="${r.key}">${esc(r.label)}</option>`).join('')}
+          ${allowedRoles.map(r => `<option value="${r.key}">${esc(r.label)} (${esc(r.scope)})</option>`).join('')}
         </select>
       </div>
       <div class="field"><label>Full Name *</label><input type="text" id="clName" placeholder="e.g. Ram Kumar"></div>
@@ -431,39 +433,26 @@ async function openCreateLoginModal() {
 
 async function clRoleChanged(roleKey) {
   const box = document.getElementById('clAreaFields');
-  if (roleKey === 'cell_admin') {
-    box.innerHTML = `<div class="field"><label>Cell *</label><select id="clCell">${BOOT.master.cells.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></div>`;
+  const roleObj = BOOT.roles.find(r => r.key === roleKey);
+  const scope = roleObj ? roleObj.scope : 'constituency';
+  if (scope === 'state') {
+    box.innerHTML = `<div class="dpdp-notice"><b>State Level Access:</b> This user will have statewide Haryana visibility (State, District &amp; Halka levels across all Cells).</div>`;
     return;
   }
   const distOpts = BOOT.areas.districts.map(d => `<option value="${d.id}" ${String(d.id) === AREA_CTX.district_id ? 'selected' : ''}>${esc(d.name)}</option>`).join('');
   box.innerHTML = `
     <div class="row">
       <div class="field"><label>District *</label><select id="clDist" onchange="clLoadConsts(this.value, '${roleKey}')">${distOpts}</select></div>
-      ${roleKey !== 'district_admin' ? `<div class="field"><label>Constituency *</label><select id="clConst" onchange="clLoadSub(this.value, '${roleKey}')"></select></div>` : ''}
+      ${scope === 'constituency' ? `<div class="field"><label>Constituency *</label><select id="clConst"></select></div>` : ''}
     </div>
-    <div id="clSubArea"></div>
   `;
-  if (roleKey !== 'district_admin') clLoadConsts(document.getElementById('clDist').value, roleKey);
+  if (scope === 'constituency') clLoadConsts(document.getElementById('clDist').value, roleKey);
 }
-function clLoadConsts(distId, roleKey) {
+function clLoadConsts(distId) {
   const cSel = document.getElementById('clConst');
   if (!cSel) return;
   const list = BOOT.areas.constituencies.filter(c => String(c.district_id) === String(distId));
   cSel.innerHTML = list.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
-  clLoadSub(cSel.value, roleKey);
-}
-async function clLoadSub(constId, roleKey) {
-  const sub = document.getElementById('clSubArea');
-  if (!sub || !constId) return;
-  if (roleKey === 'zone_admin') {
-    const zRes = await api(`/api/areas/zones?constituency_id=${constId}`);
-    sub.innerHTML = `<div class="field"><label>Zone *</label><select id="clZone">${zRes.zones.map(z => `<option value="${z.id}">${esc(z.name)}</option>`).join('')}</select></div>`;
-  } else if (roleKey === 'booth_admin') {
-    const bRes = await api(`/api/areas/booths?constituency_id=${constId}`);
-    sub.innerHTML = `<div class="field"><label>Booth *</label><select id="clBooth">${bRes.booths.map(b => `<option value="${b.id}">Booth ${b.booth_no} — ${esc(b.village_name || '')}</option>`).join('')}</select></div>`;
-  } else {
-    sub.innerHTML = '';
-  }
 }
 
 async function submitCreateLogin(replaceExisting) {
@@ -528,7 +517,7 @@ async function adminResetPassword(userId) {
 function openBulkLoginModal() {
   openModal(`
     <h3>Bulk Create Logins from Excel (US-4.2)</h3>
-    <p class="hint">Upload hundreds of Booth/Zone Admins at once. Result file exports usernames only (no passwords).</p>
+    <p class="hint">Upload State, District, or Constituency level logins. Result file exports usernames only (no passwords). Logins below Constituency level are not permitted.</p>
     <div style="margin-bottom:10px;"><button class="btn sm outline" onclick="downloadBulkLoginTemplate()">⇩ Download Template</button></div>
     <div class="field"><input type="file" accept=".xlsx,.xls,.csv" onchange="previewBulkLogins(event)"></div>
     <div id="blPreview"></div>
@@ -537,8 +526,9 @@ function openBulkLoginModal() {
 }
 function downloadBulkLoginTemplate() {
   const aoa = [
-    ['Role', 'District', 'Constituency', 'Zone', 'Booth number', 'Cell', 'Name', 'Mobile'],
-    ['Booth Admin', 'Fatehabad', 'Fatehabad', 'FATEHABAD SHEHRI', 10, '', 'Ramesh Kumar', '9812345678']
+    ['Role', 'District', 'Constituency', 'Name', 'Mobile'],
+    ['District Admin', 'Sirsa', '', 'Ramesh Kumar', '9812345678'],
+    ['Constituency Admin', 'Fatehabad', 'Fatehabad', 'Suresh Singh', '9812345679']
   ];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Logins');
@@ -643,8 +633,8 @@ async function toggleRolePerm(roleKey, permKey, val) {
 function openAddRoleModal() {
   openModal(`
     <h3>Add Custom Role (US-4.5 AC5)</h3>
-    <div class="field"><label>Role Label *</label><input type="text" id="nrLabel" placeholder="e.g. Lok Sabha Admin"></div>
-    <div class="field"><label>Data Scope *</label><select id="nrScope"><option value="state">State</option><option value="district">District</option><option value="constituency">Constituency</option><option value="zone">Zone</option><option value="booth">Booth</option><option value="cell">Cell</option></select></div>
+    <div class="field"><label>Role Label *</label><input type="text" id="nrLabel" placeholder="e.g. State Observer"></div>
+    <div class="field"><label>Data Scope (3 Allowed Levels Only) *</label><select id="nrScope"><option value="state">State Level</option><option value="district">District Level</option><option value="constituency">Constituency Level</option></select></div>
     <div class="actions"><button class="btn outline" onclick="closeModal()">Cancel</button><button class="btn" onclick="saveCustomRole()">Create Role</button></div>
   `);
 }
