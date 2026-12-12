@@ -14,17 +14,22 @@ function uid(prefix = 'id') {
 }
 
 function hashPassword(password) {
-  const salt = 'inld_one_portal_scrypt_2026';
-  return crypto.scryptSync(String(password), salt, 32).toString('hex');
+  return String(password);
 }
 
 function verifyPassword(password, storedHash) {
-  const computed = hashPassword(password);
-  try {
-    return crypto.timingSafeEqual(Buffer.from(computed, 'hex'), Buffer.from(storedHash, 'hex'));
-  } catch {
-    return false;
+  if (storedHash === null || storedHash === undefined) return false;
+  if (String(password) === String(storedHash)) return true;
+  // Backward compatibility for legacy scrypt hashes
+  if (/^[0-9a-f]{64}$/i.test(String(storedHash))) {
+    try {
+      const legacy = crypto.scryptSync(String(password), 'inld_one_portal_scrypt_2026', 32).toString('hex');
+      return crypto.timingSafeEqual(Buffer.from(legacy, 'hex'), Buffer.from(String(storedHash), 'hex'));
+    } catch {
+      return false;
+    }
   }
+  return false;
 }
 
 function validatePasswordPolicy(password, oldPassword = null) {

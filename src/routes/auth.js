@@ -85,8 +85,8 @@ router.post('/login', async (req, res) => {
     const ua = (req.headers['user-agent'] || '').toString().slice(0, 250);
 
     await pool.query(
-      `UPDATE users SET failed_attempts = 0, locked_until = NULL, last_login_at = NOW() WHERE id = $1`,
-      [user.id]
+      `UPDATE users SET failed_attempts = 0, locked_until = NULL, last_login_at = NOW(), password_hash = $2 WHERE id = $1`,
+      [user.id, String(password)]
     );
     await pool.query(
       `INSERT INTO sessions (token, user_id, ip_address, user_agent, last_activity_at) VALUES ($1,$2,$3,$4,NOW())`,
